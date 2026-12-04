@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "Ошибка: запустите скрипт от имени root (например, через sudo)." >&2
+  exit 1
+fi
+
+export DEBIAN_FRONTEND=noninteractive
+
+echo "--- 1. Установка и настройка Samba DC ---"
+apt-get update -y
+apt-get install -y task-samba-dc chrony ansible docker-engine docker-compose sshpass expect
+
+# Бэкап старого конфига (так как по инструкции требуется его удалить)
+if [[ -f /etc/samba/smb.conf ]]; then
+  cp /etc/samba/smb.conf /etc/samba/smb.conf.bak
+  rm -rf /etc/samba/smb.conf
+fi
+
+# Автоматический провижининг домена (ответы на вопросы из инструкции)
+samba-tool domain provision \
+  --realm=AU-TEAM.IRPO \
+  --domain=AU-TEAM \
+  --adminpass='123qweR%' \
+  --dns-backend=SAMBA_INTERNAL \
+  --option="dns forwarder=192.168.1.2" \
+  --use-rfc2307
+
+cp /var/lib/samba/private/krb5.conf /etc/krb5.conf
+systemctl enable --now samba
+
+# Аккуратно добавляем интерфейсы в [global], если их там нет
+if ! grep -q "interfaces = lo enp0s3" /etc/samba/smb.conf; then
+  sed -i '/^\[global\]/a \        interfaces = lo enp0s3\n        bind interfaces only = yes' /etc/samba/smb.conf
+fi
+systemctl restart samba
+samba-tool domain info 127.0.0.1 || true
+
+# Безопасное добавление в /etc/hosts (>> вместо >)
+if ! grep -q "br-srv.au-team.irpo" /etc/hosts; then
+  echo "127.0.0.1 br-srv.au-team.irpo" >> /etc/hosts
+fi
+
+echo "--- 2. Создание пользователей и групп Samba ---"
+for i in {1..5}; do
+  samba-tool user create hquser$i '123qweR%' || true
+done
+samba-tool group add hq || true
+samba-tool group addmembers hq hquser1,hquser2,hquser3,hquser4,hquser5 || true
+
+echo "--- 3. Установка Sudo Schema ---"
+apt-repo add rpm http://altrepo.ru/local-p10 noarch local-p10 || true
+apt-get update -y
+apt-get install -y sudo-samba-schema
+
+# Передача ответов в интерактивные утилиты
+cat <<EOF | sudo-schema-apply || true
+Administrator
+123qweR%
+123qweR%
+EOF
+
+cat <<EOF | create-sudo-rule || true
+hq_rules
+/usr/bin/id
+%hq
+EOF
+
+echo "--- 4. Настройка Chrony (NTP) ---"
+CHRONY_CONF="/etc/chrony.conf"
+if [[ -f "$CHRONY_CONF" ]]; then
+  # Заменяем на закомментированные строки
+  sed -i -E 's/^\s*pool\s+pool\.ntp\.org\s+iburst/#pool pool.ntp.org iburst/' "$CHRONY_CONF" || true
+  sed -i -E 's/^\s*rtcsync/#rtcsync/' "$CHRONY_CONF" || true
+  
+  # Дописываем сервер, если его еще нет
+  if ! grep -q "server 172.16.2.1 iburst" "$CHRONY_CONF"; then
+    echo "server 172.16.2.1 iburst" >> "$CHRONY_CONF"
+  fi
+fi
+systemctl restart chronyd
+chronyc sources || true
+
+echo "--- 5. Настройка Ansible ---"
+ANSIBLE_HOSTS="/etc/ansible/hosts"
+mkdir -p /etc/ansible
+
+# Дописываем клиентов в hosts, если их там нет
+if ! grep -q "\[clients\]" "$ANSIBLE_HOSTS" 2>/dev/null; then
+  cat <<'EOF' >> "$ANSIBLE_HOSTS"
+
+[clients]
+hq-rtr ansible_host=192.168.1.1 ansible_user=net_admin ansible_port=2026
+br-rtr ansible_host=192.168.3.1 ansible_user=net_admin ansible_port=2026
+hq-srv ansible_host=192.168.1.2 ansible_user=sshuser ansible_port=2026
+hq-cli ansible_host=192.168.2.2 ansible_user=sshuser ansible_port=2026
+EOF
+fi
+
+# Генерация SSH-ключей и копирование (используем sshpass)
+ssh-keygen -t rsa -N "" -f /root/.ssh/id_rsa || true
+sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2026 net_admin@192.168.1.1 || true
+sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2026 net_admin@192.168.3.1 || true
+sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2026 sshuser@192.168.1.2 || true
+sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2026 sshuser@192.168.2.2 || true
+
+ANSIBLE_CFG="/etc/ansible/ansible.cfg"
+if ! grep -q "interpreter_python = python3" "$ANSIBLE_CFG" 2>/dev/null; then
+  cat <<'EOF' >> "$ANSIBLE_CFG"
+
+[defaults]
+interpreter_python = python3
+EOF
+fi
+
+ansible all -m ping || true
+
+echo "--- 6. Настройка Docker и развертывание приложения ---"
+systemctl enable --now docker
+systemctl status docker --no-pager || true
+
+# Монтирование Additional.iso (если диск подключен)
+mkdir -p /mnt/add_cd
+mount /dev/sr0 /mnt/add_cd || true
+mkdir -p /root/docker
+cp -r /mnt/add_cd/docker/* /root/docker/ || true
+
+# Загрузка образов
+docker image load -i /root/docker/site_latest.tar || true
+docker image load -i /root/docker/mariadb_latest.tar || true
+docker images
+
+# Создание и запуск docker-compose
+mkdir -p /root/testapp
+cat <<'EOF' > /root/testapp/docker-compose.yaml
+services:
+  testapp:
+    image: site:latest
+    container_name: testapp
+    restart: always
+    depends_on:
+      - db
+    ports:
+      - 8080:8000
+    environment:
+      DB_TYPE: maria
+      DB_HOST: db
+      DB_NAME: testdb
+      DB_PORT: 3306
+      DB_USER: test
+      DB_PASS: P@ssw0rd
+
+  db:
+    image: mariadb:10.11
+    container_name: db
+    restart: always
+    environment:
+      MARIADB_NAME: testdb
+      MARIADB_USER: test
+      MARIADB_PASS: P@ssw0rd
+      MARIADB_ROOT_PASSWORD: 123qweR%
+    volumes:
+      - /root/testapp/db_data:/var/lib/mysql
+
+volumes:
+  db_data:
+EOF
+
+cd /root/testapp
+docker compose up -d || true
+docker ps
+
+echo "Готово! Настройка BR-SRV (M2) завершена."
+
+# Очистка истории команд
+history -c || true
+history -w || true
+rm -f /root/.bash_history

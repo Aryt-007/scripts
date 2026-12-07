@@ -12,10 +12,15 @@ echo "--- 1. Настройка dnsmasq ---"
 DNSMASQ_CONF="/etc/dnsmasq.conf"
 if ! grep -q "server=/au-team.irpo/192.168.3.2" "$DNSMASQ_CONF"; then
   DNSMASQ_TMP="$(mktemp)"
-  echo "server=/au-team.irpo/192.168.3.2" > "$DNSMASQ_TMP"
+  # Записываем настройку в начало
+  printf 'server=/au-team.irpo/192.168.3.2\n\n' > "$DNSMASQ_TMP"
+  
+  # Дописываем оригинальный файл (если он существует)
   if [[ -f "$DNSMASQ_CONF" ]]; then
     cat "$DNSMASQ_CONF" >> "$DNSMASQ_TMP"
   fi
+  
+  # Возвращаем на место
   cat "$DNSMASQ_TMP" > "$DNSMASQ_CONF"
   rm -f "$DNSMASQ_TMP"
 fi
@@ -58,7 +63,7 @@ df -h
 
 echo "--- 4. Настройка NFS Server ---"
 apt-get update -y
-apt-get install -y nfs-kernel-server
+apt-get install -y nfs-server
 
 mkdir -p /raid/nfs
 chmod 777 /raid/nfs
@@ -75,7 +80,8 @@ systemctl enable --now nfs-server
 systemctl status nfs-server --no-pager || true
 
 echo "--- 5. Настройка Chrony (NTP) ---"
-CHRONY_CONF="/etc/chrony/chrony.conf"
+# В ALT Linux конфиг лежит тут, а служба называется chronyd
+CHRONY_CONF="/etc/chrony.conf"
 if [[ -f "$CHRONY_CONF" ]]; then
   sed -i -E 's/^\s*pool\s+pool\.ntp\.org\s+iburst/#pool pool.ntp.org iburst/' "$CHRONY_CONF" || true
   sed -i -E 's/^\s*rtcsync/#rtcsync/' "$CHRONY_CONF" || true
@@ -83,10 +89,11 @@ if [[ -f "$CHRONY_CONF" ]]; then
     echo "server 172.16.1.1 iburst" >> "$CHRONY_CONF"
   fi
 fi
-systemctl restart chrony
+systemctl restart chronyd
 chronyc sources || true
 
 echo "--- 6. Установка и настройка Web и DB (Apache + MariaDB) ---"
+# В ALT Linux пакеты могут называться чуть иначе, но эти имена стандартны
 apt-get install -y apache2 mariadb php8.2 apache2-mod_php8.2 php8.2-mysqli
 systemctl enable --now httpd2
 systemctl enable --now mariadb

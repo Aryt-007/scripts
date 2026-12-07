@@ -91,19 +91,19 @@ if ! grep -q "\[clients\]" "$ANSIBLE_HOSTS" 2>/dev/null; then
   cat <<'EOF' >> "$ANSIBLE_HOSTS"
 
 [clients]
-hq-rtr ansible_host=192.168.1.1 ansible_user=net_admin ansible_port=2026
-br-rtr ansible_host=192.168.3.1 ansible_user=net_admin ansible_port=2026
-hq-srv ansible_host=192.168.1.2 ansible_user=sshuser ansible_port=2026
-hq-cli ansible_host=192.168.2.2 ansible_user=sshuser ansible_port=2026
+hq-rtr ansible_host=192.168.1.1 ansible_user=net_admin ansible_port=2027
+br-rtr ansible_host=192.168.3.1 ansible_user=net_admin ansible_port=2027
+hq-srv ansible_host=192.168.1.2 ansible_user=sshuser ansible_port=2027
+hq-cli ansible_host=192.168.2.2 ansible_user=sshuser ansible_port=2027
 EOF
 fi
 
 # Генерация SSH-ключей и копирование (используем sshpass)
 ssh-keygen -t rsa -N "" -f /root/.ssh/id_rsa || true
-sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2026 net_admin@192.168.1.1 || true
-sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2026 net_admin@192.168.3.1 || true
-sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2026 sshuser@192.168.1.2 || true
-sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2026 sshuser@192.168.2.2 || true
+sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 net_admin@192.168.1.1 || true
+sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 net_admin@192.168.3.1 || true
+sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 sshuser@192.168.1.2 || true
+sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 sshuser@192.168.2.2 || true
 
 ANSIBLE_CFG="/etc/ansible/ansible.cfg"
 if ! grep -q "interpreter_python = python3" "$ANSIBLE_CFG" 2>/dev/null; then

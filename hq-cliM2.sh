@@ -144,7 +144,7 @@ apply_sshd_top_block() {
   grep -vE '^\s*#?\s*(Port|MaxAuthTries|AllowUsers|PermitRootLogin)\b' "$SSHD_CONFIG" > "$tmp_clean" || true
 
   cat <<'EOF' > "$tmp_new"
-Port 2026
+Port 2027
 MaxAuthTries 2
 PermitRootLogin no
 AllowUsers sshuser

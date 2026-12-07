@@ -9,14 +9,14 @@ fi
 echo "--- 1. Настройка NTP (systemd-timesyncd) ---"
 TIMESYNCD_CONF="/etc/systemd/timesyncd.conf"
 
-# Проверяем, существует ли секция [Time]
+# Проверяем, существует ли секция [Time], если нет - добавляем
 if ! grep -q '^\[Time\]' "$TIMESYNCD_CONF"; then
   echo -e "\n[Time]" >> "$TIMESYNCD_CONF"
 fi
 
-# Если NTP уже есть, заменяем, если нет — добавляем в секцию [Time]
-if grep -q '^NTP=' "$TIMESYNCD_CONF"; then
-  sed -i 's/^NTP=.*/NTP=172.16.1.1/' "$TIMESYNCD_CONF"
+# Раскомментируем существующий NTP и меняем значение, либо добавляем новый
+if grep -qE '^\s*#?\s*NTP=' "$TIMESYNCD_CONF"; then
+  sed -i -E 's/^\s*#?\s*NTP=.*/NTP=172.16.1.1/' "$TIMESYNCD_CONF"
 else
   sed -i '/^\[Time\]/a NTP=172.16.1.1' "$TIMESYNCD_CONF"
 fi
@@ -24,12 +24,8 @@ fi
 systemctl restart systemd-timesyncd || systemctl restart systemd-timesyncd.service || true
 systemctl status systemd-timesyncd --no-pager || true
 
-echo "--- 2. Настройка OpenSSH Server ---"
-SSHD_CONFIG="/etc/openssh/sshd_config"
-if [[ ! -f "$SSHD_CONFIG" && -f /etc/ssh/sshd_config ]]; then
-  mkdir -p /etc/openssh
-  cp /etc/ssh/sshd_config "$SSHD_CONFIG"
-fi
+echo "--- 2. Настройка SSH ---"
+SSHD_CONFIG="/etc/ssh/sshd_config"
 
 apply_sshd_top_block() {
   local tmp_clean tmp_new
@@ -56,7 +52,7 @@ EOF
 apply_sshd_top_block
 
 sshd -t
-systemctl restart sshd
+systemctl restart ssh || true
 
 echo "--- 3. Настройка iptables (DNAT) ---"
 ensure_iptables_rule() {

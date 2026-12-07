@@ -14,22 +14,18 @@ if ! grep -q '^\[Time\]' "$TIMESYNCD_CONF"; then
   echo -e "\n[Time]" >> "$TIMESYNCD_CONF"
 fi
 
-# Если NTP уже есть, заменяем, если нет — добавляем в секцию [Time]
-if grep -q '^NTP=' "$TIMESYNCD_CONF"; then
-  sed -i 's/^NTP=.*/NTP=172.16.2.1/' "$TIMESYNCD_CONF"
+# Раскомментируем существующий NTP и меняем значение, либо добавляем новый
+if grep -qE '^\s*#?\s*NTP=' "$TIMESYNCD_CONF"; then
+  sed -i -E 's/^\s*#?\s*NTP=.*/NTP=172.16.1.1/' "$TIMESYNCD_CONF"
 else
-  sed -i '/^\[Time\]/a NTP=172.16.2.1' "$TIMESYNCD_CONF"
+  sed -i '/^\[Time\]/a NTP=172.16.1.1' "$TIMESYNCD_CONF"
 fi
 
 systemctl restart systemd-timesyncd || systemctl restart systemd-timesyncd.service || true
 systemctl status systemd-timesyncd --no-pager || true
 
-echo "--- 2. Настройка OpenSSH Server ---"
-SSHD_CONFIG="/etc/openssh/sshd_config"
-if [[ ! -f "$SSHD_CONFIG" && -f /etc/ssh/sshd_config ]]; then
-  mkdir -p /etc/openssh
-  cp /etc/ssh/sshd_config "$SSHD_CONFIG"
-fi
+echo "--- 2. Настройка SSH ---"
+SSHD_CONFIG="/etc/ssh/sshd_config"
 
 apply_sshd_top_block() {
   local tmp_clean tmp_new
@@ -56,7 +52,7 @@ EOF
 apply_sshd_top_block
 
 sshd -t
-systemctl restart sshd
+systemctl restart ssh || true
 
 echo "--- 3. Настройка iptables (DNAT) ---"
 ensure_iptables_rule() {
@@ -73,8 +69,8 @@ ensure_iptables_rule() {
 }
 
 # Добавляем правила, только если их еще нет
-ensure_iptables_rule -t nat PREROUTING -d 172.16.2.2 -p tcp --dport 8080 -j DNAT --to-destination 192.168.3.2:8080
-ensure_iptables_rule -t nat PREROUTING -d 172.16.2.2 -p tcp --dport 2026 -j DNAT --to-destination 192.168.3.2:2026
+ensure_iptables_rule -t nat PREROUTING -d 172.16.1.2 -p tcp --dport 8080 -j DNAT --to-destination 192.168.1.2:80
+ensure_iptables_rule -t nat PREROUTING -d 172.16.1.2 -p tcp --dport 2026 -j DNAT --to-destination 192.168.1.2:2026
 
 # Выводим список правил (опционально, для проверки)
 iptables -t nat -L -n -v
@@ -82,7 +78,7 @@ iptables -t nat -L -n -v
 # Сохраняем правила
 iptables-save > /root/iptables_rules
 
-echo "Готово! Настройка BR-RTR (M2) завершена."
+echo "Готово! Настройка HQ-RTR (M2) завершена."
 
 # Очистка истории команд
 history -c || true

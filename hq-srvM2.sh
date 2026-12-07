@@ -52,14 +52,15 @@ df -h
 
 echo "--- 4. Настройка NFS Server ---"
 apt-get update -y
-apt-get install -y nfs-server
+apt-get install -y nfs-kernel-server
 
 mkdir -p /raid/nfs
 chmod 777 /raid/nfs
 
 EXPORTS_FILE="/etc/exports"
-if ! grep -q "/raid/nfs" "$EXPORTS_FILE"; then
-  echo "/raid/nfs 192.168.2.0/28(rw,no_subtree_check)" >> "$EXPORTS_FILE"
+# Проверяем наличие записи, если нет - добавляем с табуляцией (\t) в конец файла
+if ! grep -q "^/raid/nfs" "$EXPORTS_FILE" 2>/dev/null; then
+  echo -e "/raid/nfs\t192.168.2.0/28(rw,no_subtree_check)" >> "$EXPORTS_FILE"
 fi
 
 exportfs -a
@@ -68,7 +69,7 @@ systemctl enable --now nfs-server
 systemctl status nfs-server --no-pager || true
 
 echo "--- 5. Настройка Chrony (NTP) ---"
-CHRONY_CONF="/etc/chrony.conf"
+CHRONY_CONF="/etc/chrony/chrony.conf"
 if [[ -f "$CHRONY_CONF" ]]; then
   sed -i -E 's/^\s*pool\s+pool\.ntp\.org\s+iburst/#pool pool.ntp.org iburst/' "$CHRONY_CONF" || true
   sed -i -E 's/^\s*rtcsync/#rtcsync/' "$CHRONY_CONF" || true
@@ -76,7 +77,7 @@ if [[ -f "$CHRONY_CONF" ]]; then
     echo "server 172.16.1.1 iburst" >> "$CHRONY_CONF"
   fi
 fi
-systemctl restart chronyd
+systemctl restart chrony
 chronyc sources || true
 
 echo "--- 6. Установка и настройка Web и DB (Apache + MariaDB) ---"
@@ -93,9 +94,9 @@ echo "--- 7. Настройка MariaDB ---"
 printf 'y\ny\n123qweR%%\n123qweR%%\ny\ny\ny\ny\n' | mysql_secure_installation || true
 
 # Создание базы, импорт дампа и создание пользователя
-mysql -u root -p'123qweR%' -e "CREATE DATABASE IF NOT EXISTS webdb;"
+mysql -u root -p'123qweR%' -e "CREATE DATABASE IF NOT EXISTS webdb;" || true
 mysql -u root -p'123qweR%' webdb < /root/web/dump.sql || true
-mysql -u root -p'123qweR%' -e "CREATE USER IF NOT EXISTS 'web'@'%' IDENTIFIED BY 'P@ssw0rd'; GRANT ALL PRIVILEGES ON webdb.* TO 'web'@'%'; FLUSH PRIVILEGES;"
+mysql -u root -p'123qweR%' -e "CREATE USER IF NOT EXISTS 'web'@'%' IDENTIFIED BY 'P@ssw0rd'; GRANT ALL PRIVILEGES ON webdb.* TO 'web'@'%'; FLUSH PRIVILEGES;" || true
 
 echo "--- 8. Настройка PHP приложения ---"
 # Проверяем и заменяем параметры подключения в index.php

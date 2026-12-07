@@ -11,7 +11,13 @@ export DEBIAN_FRONTEND=noninteractive
 echo "--- 1. Настройка dnsmasq ---"
 DNSMASQ_CONF="/etc/dnsmasq.conf"
 if ! grep -q "server=/au-team.irpo/192.168.3.2" "$DNSMASQ_CONF"; then
-  echo "server=/au-team.irpo/192.168.3.2" >> "$DNSMASQ_CONF"
+  DNSMASQ_TMP="$(mktemp)"
+  echo "server=/au-team.irpo/192.168.3.2" > "$DNSMASQ_TMP"
+  if [[ -f "$DNSMASQ_CONF" ]]; then
+    cat "$DNSMASQ_CONF" >> "$DNSMASQ_TMP"
+  fi
+  cat "$DNSMASQ_TMP" > "$DNSMASQ_CONF"
+  rm -f "$DNSMASQ_TMP"
 fi
 systemctl restart dnsmasq
 

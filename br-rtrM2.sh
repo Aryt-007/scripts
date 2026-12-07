@@ -16,9 +16,9 @@ fi
 
 # Раскомментируем существующий NTP и меняем значение, либо добавляем новый
 if grep -qE '^\s*#?\s*NTP=' "$TIMESYNCD_CONF"; then
-  sed -i -E 's/^\s*#?\s*NTP=.*/NTP=172.16.1.1/' "$TIMESYNCD_CONF"
+  sed -i -E 's/^\s*#?\s*NTP=.*/NTP=172.16.2.1/' "$TIMESYNCD_CONF"
 else
-  sed -i '/^\[Time\]/a NTP=172.16.1.1' "$TIMESYNCD_CONF"
+  sed -i '/^\[Time\]/a NTP=172.16.2.1' "$TIMESYNCD_CONF"
 fi
 
 systemctl restart systemd-timesyncd || systemctl restart systemd-timesyncd.service || true
@@ -28,12 +28,8 @@ echo "--- 2. Настройка SSH ---"
 SSHD_CONFIG="/etc/ssh/sshd_config"
 
 apply_sshd_top_block() {
-  local tmp_clean tmp_new
-  tmp_clean="$(mktemp)"
+  local tmp_new
   tmp_new="$(mktemp)"
-
-  # Удаляем старые активные строки этих параметров, чтобы избежать конфликтов
-  grep -vE '^\s*#?\s*(Port|MaxAuthTries|AllowUsers|PermitRootLogin)\b' "$SSHD_CONFIG" > "$tmp_clean" || true
 
   # Формируем новый блок настроек
   cat <<'EOF' > "$tmp_new"
@@ -44,12 +40,20 @@ AllowUsers net_admin
 
 EOF
 
-  cat "$tmp_clean" >> "$tmp_new"
+  # Дописываем оригинальный файл в конец временного (без удаления строк)
+  if [[ -f "$SSHD_CONFIG" ]]; then
+    cat "$SSHD_CONFIG" >> "$tmp_new"
+  fi
+
+  # Возвращаем результат на место
   cat "$tmp_new" > "$SSHD_CONFIG"
-  rm -f "$tmp_clean" "$tmp_new"
+  rm -f "$tmp_new"
 }
 
-apply_sshd_top_block
+# Запускаем функцию, только если порт 2027 еще не добавлен в начало файла
+if ! head -n 5 "$SSHD_CONFIG" | grep -q "Port 2027"; then
+  apply_sshd_top_block
+fi
 
 sshd -t
 systemctl restart ssh || true
@@ -78,7 +82,7 @@ iptables -t nat -L -n -v
 # Сохраняем правила
 iptables-save > /root/iptables_rules
 
-echo "Готово! Настройка HQ-RTR (M2) завершена."
+echo "Готово! Настройка BR-RTR (M2) завершена."
 
 # Очистка истории команд
 history -c || true

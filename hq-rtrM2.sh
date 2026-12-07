@@ -28,12 +28,8 @@ echo "--- 2. Настройка SSH ---"
 SSHD_CONFIG="/etc/ssh/sshd_config"
 
 apply_sshd_top_block() {
-  local tmp_clean tmp_new
-  tmp_clean="$(mktemp)"
+  local tmp_new
   tmp_new="$(mktemp)"
-
-  # Удаляем старые активные строки этих параметров, чтобы избежать конфликтов
-  grep -vE '^\s*#?\s*(Port|MaxAuthTries|AllowUsers|PermitRootLogin)\b' "$SSHD_CONFIG" > "$tmp_clean" || true
 
   # Формируем новый блок настроек
   cat <<'EOF' > "$tmp_new"
@@ -44,12 +40,20 @@ AllowUsers net_admin
 
 EOF
 
-  cat "$tmp_clean" >> "$tmp_new"
+  # Дописываем оригинальный файл в конец временного (без удаления строк)
+  if [[ -f "$SSHD_CONFIG" ]]; then
+    cat "$SSHD_CONFIG" >> "$tmp_new"
+  fi
+
+  # Возвращаем результат на место
   cat "$tmp_new" > "$SSHD_CONFIG"
-  rm -f "$tmp_clean" "$tmp_new"
+  rm -f "$tmp_new"
 }
 
-apply_sshd_top_block
+# Запускаем функцию, только если порт 2027 еще не добавлен в начало файла
+if ! head -n 5 "$SSHD_CONFIG" | grep -q "Port 2027"; then
+  apply_sshd_top_block
+fi
 
 sshd -t
 systemctl restart ssh || true

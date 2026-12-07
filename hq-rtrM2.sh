@@ -6,7 +6,14 @@ if [[ "${EUID}" -ne 0 ]]; then
   exit 1
 fi
 
+export DEBIAN_FRONTEND=noninteractive
+
 echo "--- 1. Настройка NTP (systemd-timesyncd) ---"
+# Устанавливаем systemd-timesyncd, если его нет, и отключаем конфликтующие службы
+apt-get install -y systemd-timesyncd || true
+systemctl disable --now chrony chronyd ntp ntpsec 2>/dev/null || true
+systemctl enable --now systemd-timesyncd || true
+
 TIMESYNCD_CONF="/etc/systemd/timesyncd.conf"
 
 # Проверяем, существует ли секция [Time], если нет - добавляем
@@ -21,18 +28,18 @@ else
   sed -i '/^\[Time\]/a NTP=172.16.1.1' "$TIMESYNCD_CONF"
 fi
 
-systemctl restart systemd-timesyncd || systemctl restart systemd-timesyncd.service || true
+systemctl restart systemd-timesyncd || true
 systemctl status systemd-timesyncd --no-pager || true
 
 echo "--- 2. Настройка SSH ---"
 SSHD_CONFIG="/etc/ssh/sshd_config"
 
-apply_sshd_top_block() {
-  local tmp_new
-  tmp_new="$(mktemp)"
+# Сохраняем копию конфига перед изменениями
+cp "$SSHD_CONFIG" "${SSHD_CONFIG}.bak" || true
 
-  # Формируем новый блок настроек
-  cat <<'EOF' > "$tmp_new"
+# Создаем временный файл и записываем в него наш блок
+TMP_SSH="$(mktemp)"
+cat <<'EOF' > "$TMP_SSH"
 Port 2027
 MaxAuthTries 2
 PermitRootLogin no
@@ -40,20 +47,12 @@ AllowUsers net_admin
 
 EOF
 
-  # Дописываем оригинальный файл в конец временного (без удаления строк)
-  if [[ -f "$SSHD_CONFIG" ]]; then
-    cat "$SSHD_CONFIG" >> "$tmp_new"
-  fi
+# Добавляем содержимое оригинального файла в конец временного
+cat "$SSHD_CONFIG" >> "$TMP_SSH"
 
-  # Возвращаем результат на место
-  cat "$tmp_new" > "$SSHD_CONFIG"
-  rm -f "$tmp_new"
-}
-
-# Запускаем функцию, только если порт 2027 еще не добавлен в начало файла
-if ! head -n 5 "$SSHD_CONFIG" | grep -q "Port 2027"; then
-  apply_sshd_top_block
-fi
+# Заменяем оригинальный файл новым
+cat "$TMP_SSH" > "$SSHD_CONFIG"
+rm -f "$TMP_SSH"
 
 sshd -t
 systemctl restart ssh || true
@@ -76,10 +75,7 @@ ensure_iptables_rule() {
 ensure_iptables_rule -t nat PREROUTING -d 172.16.1.2 -p tcp --dport 8080 -j DNAT --to-destination 192.168.1.2:80
 ensure_iptables_rule -t nat PREROUTING -d 172.16.1.2 -p tcp --dport 2026 -j DNAT --to-destination 192.168.1.2:2027
 
-# Выводим список правил (опционально, для проверки)
 iptables -t nat -L -n -v
-
-# Сохраняем правила
 iptables-save > /root/iptables_rules
 
 echo "Готово! Настройка HQ-RTR (M2) завершена."

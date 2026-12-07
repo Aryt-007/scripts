@@ -10,15 +10,18 @@ export DEBIAN_FRONTEND=noninteractive
 
 echo "--- 1. Установка и настройка Samba DC ---"
 apt-get update -y
+apt-get dist-upgrade -y || true
+apt-get install -f -y || true
+
 apt-get install -y task-samba-dc chrony ansible docker-engine docker-compose sshpass expect
 
-# Бэкап старого конфига (так как по инструкции требуется его удалить)
+# Бэкап старого конфига
 if [[ -f /etc/samba/smb.conf ]]; then
   cp /etc/samba/smb.conf /etc/samba/smb.conf.bak
   rm -rf /etc/samba/smb.conf
 fi
 
-# Автоматический провижининг домена (ответы на вопросы из инструкции)
+# Автоматический провижининг домена
 samba-tool domain provision \
   --realm=AU-TEAM.IRPO \
   --domain=AU-TEAM \
@@ -30,14 +33,14 @@ samba-tool domain provision \
 cp /var/lib/samba/private/krb5.conf /etc/krb5.conf
 systemctl enable --now samba
 
-# Аккуратно добавляем интерфейсы в [global], если их там нет
+# Добавляем интерфейсы в [global] с ДВУМЯ ТАБАМИ
 if ! grep -q "interfaces = lo enp0s3" /etc/samba/smb.conf; then
-  sed -i '/^\[global\]/a \        interfaces = lo enp0s3\n        bind interfaces only = yes' /etc/samba/smb.conf
+  sed -i "/^\[global\]/a \\\t\tinterfaces = lo enp0s3\n\t\tbind interfaces only = yes" /etc/samba/smb.conf
 fi
 systemctl restart samba
 samba-tool domain info 127.0.0.1 || true
 
-# Безопасное добавление в /etc/hosts (>> вместо >)
+# Безопасное добавление в /etc/hosts
 if ! grep -q "br-srv.au-team.irpo" /etc/hosts; then
   echo "127.0.0.1 br-srv.au-team.irpo" >> /etc/hosts
 fi
@@ -54,7 +57,6 @@ apt-repo add rpm http://altrepo.ru/local-p10 noarch local-p10 || true
 apt-get update -y
 apt-get install -y sudo-samba-schema
 
-# Передача ответов в интерактивные утилиты
 cat <<EOF | sudo-schema-apply || true
 Administrator
 123qweR%
@@ -70,13 +72,12 @@ EOF
 echo "--- 4. Настройка Chrony (NTP) ---"
 CHRONY_CONF="/etc/chrony.conf"
 if [[ -f "$CHRONY_CONF" ]]; then
-  # Заменяем на закомментированные строки
   sed -i -E 's/^\s*pool\s+pool\.ntp\.org\s+iburst/#pool pool.ntp.org iburst/' "$CHRONY_CONF" || true
   sed -i -E 's/^\s*rtcsync/#rtcsync/' "$CHRONY_CONF" || true
   
-  # Дописываем сервер, если его еще нет
+  # Добавляем server в самое начало, если его нет
   if ! grep -q "server 172.16.2.1 iburst" "$CHRONY_CONF"; then
-    echo "server 172.16.2.1 iburst" >> "$CHRONY_CONF"
+    sed -i "1i server 172.16.2.1 iburst" "$CHRONY_CONF"
   fi
 fi
 systemctl restart chronyd
@@ -86,10 +87,13 @@ echo "--- 5. Настройка Ansible ---"
 ANSIBLE_HOSTS="/etc/ansible/hosts"
 mkdir -p /etc/ansible
 
-# Дописываем клиентов в hosts, если их там нет
-if ! grep -q "\[clients\]" "$ANSIBLE_HOSTS" 2>/dev/null; then
-  cat <<'EOF' >> "$ANSIBLE_HOSTS"
+# Проверяем именно активную (не закомментированную) секцию [clients]
+if ! grep -q "^\[clients\]" "$ANSIBLE_HOSTS" 2>/dev/null; then
+  if [[ -s "$ANSIBLE_HOSTS" ]] && [[ $(tail -c 1 "$ANSIBLE_HOSTS" | wc -l) -eq 0 ]]; then
+    echo "" >> "$ANSIBLE_HOSTS"
+  fi
 
+  cat <<'EOF' >> "$ANSIBLE_HOSTS"
 [clients]
 hq-rtr ansible_host=192.168.1.1 ansible_user=net_admin ansible_port=2027
 br-rtr ansible_host=192.168.3.1 ansible_user=net_admin ansible_port=2027
@@ -98,20 +102,36 @@ hq-cli ansible_host=192.168.2.2 ansible_user=sshuser ansible_port=2027
 EOF
 fi
 
-# Генерация SSH-ключей и копирование (используем sshpass)
+# Генерация SSH-ключей и копирование
 ssh-keygen -t rsa -N "" -f /root/.ssh/id_rsa || true
 sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 net_admin@192.168.1.1 || true
 sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 net_admin@192.168.3.1 || true
 sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 sshuser@192.168.1.2 || true
 sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 sshuser@192.168.2.2 || true
 
+# Настройка ansible.cfg
 ANSIBLE_CFG="/etc/ansible/ansible.cfg"
-if ! grep -q "interpreter_python = python3" "$ANSIBLE_CFG" 2>/dev/null; then
-  cat <<'EOF' >> "$ANSIBLE_CFG"
+mkdir -p /etc/ansible
 
+# Проверяем, есть ли вообще параметр interpreter_python
+if ! grep -qE '^\s*interpreter_python\s*=' "$ANSIBLE_CFG" 2>/dev/null; then
+  if grep -qE '^\s*\[defaults\]' "$ANSIBLE_CFG" 2>/dev/null; then
+    # Если секция [defaults] уже есть — вставляем строку сразу после неё
+    sed -i '/^\s*\[defaults\]/a interpreter_python = python3' "$ANSIBLE_CFG"
+  else
+    # Если секции нет — создаем её в САМОМ НАЧАЛЕ файла
+    TMP_CFG="$(mktemp)"
+    cat <<'EOF' > "$TMP_CFG"
 [defaults]
 interpreter_python = python3
+
 EOF
+    if [[ -f "$ANSIBLE_CFG" ]]; then
+      cat "$ANSIBLE_CFG" >> "$TMP_CFG"
+    fi
+    cat "$TMP_CFG" > "$ANSIBLE_CFG"
+    rm -f "$TMP_CFG"
+  fi
 fi
 
 ansible all -m ping || true
@@ -120,18 +140,15 @@ echo "--- 6. Настройка Docker и развертывание прило�
 systemctl enable --now docker
 systemctl status docker --no-pager || true
 
-# Монтирование Additional.iso (если диск подключен)
 mkdir -p /mnt/add_cd
 mount /dev/sr0 /mnt/add_cd || true
 mkdir -p /root/docker
 cp -r /mnt/add_cd/docker/* /root/docker/ || true
 
-# Загрузка образов
 docker image load -i /root/docker/site_latest.tar || true
 docker image load -i /root/docker/mariadb_latest.tar || true
 docker images
 
-# Создание и запуск docker-compose
 mkdir -p /root/testapp
 cat <<'EOF' > /root/testapp/docker-compose.yaml
 services:

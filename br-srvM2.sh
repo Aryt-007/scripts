@@ -84,7 +84,6 @@ echo "--- 5. Настройка Ansible ---"
 ANSIBLE_HOSTS="/etc/ansible/hosts"
 mkdir -p /etc/ansible
 
-# Проверяем именно активную (не закомментированную) секцию [clients]
 if ! grep -q "^\[clients\]" "$ANSIBLE_HOSTS" 2>/dev/null; then
   if [[ -s "$ANSIBLE_HOSTS" ]] && [[ $(tail -c 1 "$ANSIBLE_HOSTS" | wc -l) -eq 0 ]]; then
     echo "" >> "$ANSIBLE_HOSTS"
@@ -99,24 +98,19 @@ hq-cli ansible_host=192.168.2.2 ansible_user=sshuser ansible_port=2027
 EOF
 fi
 
-# Генерация SSH-ключей и копирование
 ssh-keygen -t rsa -N "" -f /root/.ssh/id_rsa || true
 sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 net_admin@192.168.1.1 || true
 sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 net_admin@192.168.3.1 || true
 sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 sshuser@192.168.1.2 || true
 sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 sshuser@192.168.2.2 || true
 
-# Настройка ansible.cfg
 ANSIBLE_CFG="/etc/ansible/ansible.cfg"
 mkdir -p /etc/ansible
 
-# Проверяем, есть ли вообще параметр interpreter_python
 if ! grep -qE '^\s*interpreter_python\s*=' "$ANSIBLE_CFG" 2>/dev/null; then
   if grep -qE '^\s*\[defaults\]' "$ANSIBLE_CFG" 2>/dev/null; then
-    # Если секция [defaults] уже есть — вставляем строку сразу после неё
     sed -i '/^\s*\[defaults\]/a interpreter_python = python3' "$ANSIBLE_CFG"
   else
-    # Если секции нет — создаем её в САМОМ НАЧАЛЕ файла
     TMP_CFG="$(mktemp)"
     cat <<'EOF' > "$TMP_CFG"
 [defaults]
@@ -137,13 +131,31 @@ echo "--- 6. Настройка Docker и развертывание прило�
 systemctl enable --now docker
 systemctl status docker --no-pager || true
 
-mkdir -p /mnt/add_cd
-mount /dev/sr0 /mnt/add_cd || true
-mkdir -p /root/docker
-cp -r /mnt/add_cd/docker/* /root/docker/ || true
+# Ищем диск объемом ~930 МБ (Additional.iso)
+ADD_CD_DEV=$(lsblk -dpno NAME,SIZE | awk '$2 ~ /^9[0-9][0-9](\.[0-9])?M$/ {print $1; exit}')
 
-docker image load -i /root/docker/site_latest.tar || true
-docker image load -i /root/docker/mariadb_latest.tar || true
+if [[ -n "$ADD_CD_DEV" ]]; then
+  echo "Найден диск с Additional.iso: $ADD_CD_DEV"
+  mkdir -p /mnt/add_cd
+  mount "$ADD_CD_DEV" /mnt/add_cd || true
+else
+  echo "ВНИМАНИЕ: Диск объемом ~930 МБ не найден. Образы Docker не будут скопированы."
+fi
+
+mkdir -p /root/docker
+if [[ -d /mnt/add_cd/docker ]]; then
+  cp -r /mnt/add_cd/docker/* /root/docker/ || true
+fi
+
+# Загрузка образов
+if [[ -f /root/docker/site_latest.tar ]]; then
+  docker image load -i /root/docker/site_latest.tar || true
+fi
+
+if [[ -f /root/docker/mariadb_latest.tar ]]; then
+  docker image load -i /root/docker/mariadb_latest.tar || true
+fi
+
 docker images
 
 mkdir -p /root/testapp

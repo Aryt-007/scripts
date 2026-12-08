@@ -73,7 +73,7 @@ ensure_iptables_rule() {
 
 # Добавляем правила для BR-RTR
 ensure_iptables_rule -t nat PREROUTING -d 172.16.2.2 -p tcp --dport 8080 -j DNAT --to-destination 192.168.3.2:8080
-ensure_iptables_rule -t nat PREROUTING -d 172.16.2.2 -p tcp --dport 2026 -j DNAT --to-destination 192.168.3.2:2027
+ensure_iptables_rule -t nat PREROUTING -d 172.16.2.2 -p tcp --dport 2027 -j DNAT --to-destination 192.168.3.2:2027
 
 iptables -t nat -L -n -v
 iptables-save > /root/iptables_rules

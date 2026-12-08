@@ -73,7 +73,7 @@ ensure_iptables_rule() {
 
 # Добавляем правила, только если их еще нет
 ensure_iptables_rule -t nat PREROUTING -d 172.16.1.2 -p tcp --dport 8080 -j DNAT --to-destination 192.168.1.2:80
-ensure_iptables_rule -t nat PREROUTING -d 172.16.1.2 -p tcp --dport 2026 -j DNAT --to-destination 192.168.1.2:2027
+ensure_iptables_rule -t nat PREROUTING -d 172.16.1.2 -p tcp --dport 2027 -j DNAT --to-destination 192.168.1.2:2027
 
 iptables -t nat -L -n -v
 iptables-save > /root/iptables_rules

@@ -10,9 +10,6 @@ export DEBIAN_FRONTEND=noninteractive
 
 echo "--- 1. Установка и настройка Samba DC ---"
 apt-get update -y
-apt-get dist-upgrade -y || true
-apt-get install -f -y || true
-
 apt-get install -y task-samba-dc chrony ansible docker-engine docker-compose sshpass expect
 
 # Бэкап старого конфига

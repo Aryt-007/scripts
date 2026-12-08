@@ -22,7 +22,6 @@ fi
 systemctl restart dnsmasq
 
 echo "--- 2. Поиск диска объемом ~930 МБ (Additional.iso) ---"
-# Ищем диск, размер которого начинается на 9xx.xM (например, 929.7M)
 ADD_CD_DEV=$(lsblk -dpno NAME,SIZE | awk '$2 ~ /^9[0-9][0-9](\.[0-9])?M$/ {print $1; exit}')
 
 if [[ -n "$ADD_CD_DEV" ]]; then
@@ -34,7 +33,6 @@ else
 fi
 
 echo "--- 3. Создание RAID 0 из свободных дисков ---"
-# Ищем диски (не sr0, не sda и без разделов), исключая системные и CD-ROM
 DISKS=$(lsblk -dpno NAME,TYPE,MOUNTPOINT | awk '$2=="disk" && $1!="/dev/sda" && $1!="/dev/sr0" && $3=="" {print $1}')
 
 DISK_COUNT=$(echo "$DISKS" | wc -w)
@@ -74,7 +72,6 @@ EOF
   df -h
 else
   echo "ВНИМАНИЕ: Найдено менее 2 жестких дисков для RAID. Пропускаем создание RAID."
-  # Создаем папку, чтобы NFS не упал
   mkdir -p /raid
 fi
 
@@ -119,12 +116,13 @@ else
   echo "ВНИМАНИЕ: Папка /mnt/add_cd/web не найдена. Сайт не будет скопирован."
 fi
 
-echo "--- 7. Настройка MariaDB ---"
-printf 'y\ny\n123qweR%%\n123qweR%%\ny\ny\ny\ny\n' | mysql_secure_installation || true
-
-mysql -u root -p'123qweR%' -e "CREATE DATABASE IF NOT EXISTS webdb;" || true
-mysql -u root -p'123qweR%' webdb < /root/web/dump.sql || true
-mysql -u root -p'123qweR%' -e "CREATE USER IF NOT EXISTS 'web'@'%' IDENTIFIED BY 'P@ssw0rd'; GRANT ALL PRIVILEGES ON webdb.* TO 'web'@'%'; FLUSH PRIVILEGES;" || true
+echo "--- 7. Настройка MariaDB (по инструкции) ---"
+# Команды выполняются без интерактива, эмулируя ручной ввод в mysql
+mysql -e "CREATE DATABASE IF NOT EXISTS webdb;" || true
+mysql webdb < /root/web/dump.sql || true
+mysql -e "CREATE USER IF NOT EXISTS 'web'@'%' IDENTIFIED BY 'P@ssw0rd';" || true
+mysql -e "GRANT ALL PRIVILEGES ON webdb.* TO 'web'@'%';" || true
+mysql -e "FLUSH PRIVILEGES;" || true
 
 echo "--- 8. Настройка PHP приложения ---"
 if [[ -f /root/web/index.php ]]; then
@@ -142,6 +140,7 @@ a2enmod mod_php8.2 || true
 systemctl restart httpd2
 
 echo "Готово! Настройка HQ-SRV (M2) завершена."
+echo "Проверка: на HQ-CLI введите http://192.168.1.2"
 
 history -c || true
 history -w || true

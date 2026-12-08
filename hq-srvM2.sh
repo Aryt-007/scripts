@@ -12,37 +12,49 @@ echo "--- 1. Настройка dnsmasq ---"
 DNSMASQ_CONF="/etc/dnsmasq.conf"
 if ! grep -q "server=/au-team.irpo/192.168.3.2" "$DNSMASQ_CONF"; then
   DNSMASQ_TMP="$(mktemp)"
-  # Записываем настройку в начало
   printf 'server=/au-team.irpo/192.168.3.2\n\n' > "$DNSMASQ_TMP"
-  
-  # Дописываем оригинальный файл (если он существует)
   if [[ -f "$DNSMASQ_CONF" ]]; then
     cat "$DNSMASQ_CONF" >> "$DNSMASQ_TMP"
   fi
-  
-  # Возвращаем на место
   cat "$DNSMASQ_TMP" > "$DNSMASQ_CONF"
   rm -f "$DNSMASQ_TMP"
 fi
 systemctl restart dnsmasq
 
-echo "--- 2. Создание RAID 0 ---"
-# Создание RAID (добавлен --force, если диски уже размечены)
-mdadm --create /dev/md0 --level=0 --raid-devices=2 /dev/sdb /dev/sdc --force || true
-sleep 2
-# Сохранение конфигурации
-mdadm --detail --scan > /etc/mdadm.conf
+echo "--- 2. Поиск диска объемом ~930 МБ (Additional.iso) ---"
+# Ищем диск, размер которого начинается на 9xx.xM (например, 929.7M)
+ADD_CD_DEV=$(lsblk -dpno NAME,SIZE | awk '$2 ~ /^9[0-9][0-9](\.[0-9])?M$/ {print $1; exit}')
 
-# Автоматическое создание раздела через fdisk
-echo -e "n\np\n1\n\n\nw" | fdisk /dev/md0 || true
-sleep 1
-mkfs.ext4 -F /dev/md0p1
+if [[ -n "$ADD_CD_DEV" ]]; then
+  echo "Найден диск с Additional.iso: $ADD_CD_DEV"
+  mkdir -p /mnt/add_cd
+  mount "$ADD_CD_DEV" /mnt/add_cd || true
+else
+  echo "Диск объемом ~930 МБ не найден. Пропускаем монтирование."
+fi
 
-mkdir -p /raid
-mount /dev/md0p1 /raid || true
+echo "--- 3. Создание RAID 0 из свободных дисков ---"
+# Ищем диски (не sr0, не sda и без разделов), исключая системные и CD-ROM
+DISKS=$(lsblk -dpno NAME,TYPE,MOUNTPOINT | awk '$2=="disk" && $1!="/dev/sda" && $1!="/dev/sr0" && $3=="" {print $1}')
 
-echo "--- 3. Настройка automount (raid.mount) ---"
-cat <<'EOF' > /etc/systemd/system/raid.mount
+DISK_COUNT=$(echo "$DISKS" | wc -w)
+if [[ "$DISK_COUNT" -ge 2 ]]; then
+  DISK1=$(echo "$DISKS" | awk '{print $1}')
+  DISK2=$(echo "$DISKS" | awk '{print $2}')
+  echo "Создаем RAID 0 из: $DISK1 и $DISK2"
+  
+  mdadm --create /dev/md0 --level=0 --raid-devices=2 "$DISK1" "$DISK2" --force || true
+  sleep 2
+  mdadm --detail --scan > /etc/mdadm.conf
+
+  echo -e "n\np\n1\n\n\nw" | fdisk /dev/md0 || true
+  sleep 2
+  mkfs.ext4 -F /dev/md0p1
+
+  mkdir -p /raid
+  mount /dev/md0p1 /raid || true
+
+  cat <<'EOF' > /etc/systemd/system/raid.mount
 [Unit]
 Description=Mount RAID
 
@@ -56,10 +68,15 @@ Options=defaults
 WantedBy=multi-user.target
 EOF
 
-systemctl daemon-reload
-systemctl enable --now raid.mount || true
-mount -a
-df -h
+  systemctl daemon-reload
+  systemctl enable --now raid.mount || true
+  mount -a
+  df -h
+else
+  echo "ВНИМАНИЕ: Найдено менее 2 жестких дисков для RAID. Пропускаем создание RAID."
+  # Создаем папку, чтобы NFS не упал
+  mkdir -p /raid
+fi
 
 echo "--- 4. Настройка NFS Server ---"
 apt-get update -y
@@ -69,7 +86,6 @@ mkdir -p /raid/nfs
 chmod 777 /raid/nfs
 
 EXPORTS_FILE="/etc/exports"
-# Проверяем наличие записи, если нет - добавляем с табуляцией (\t) в конец файла
 if ! grep -q "^/raid/nfs" "$EXPORTS_FILE" 2>/dev/null; then
   echo -e "/raid/nfs\t192.168.2.0/28(rw,no_subtree_check)" >> "$EXPORTS_FILE"
 fi
@@ -80,7 +96,6 @@ systemctl enable --now nfs-server
 systemctl status nfs-server --no-pager || true
 
 echo "--- 5. Настройка Chrony (NTP) ---"
-# В ALT Linux конфиг лежит тут, а служба называется chronyd
 CHRONY_CONF="/etc/chrony.conf"
 if [[ -f "$CHRONY_CONF" ]]; then
   sed -i -E 's/^\s*pool\s+pool\.ntp\.org\s+iburst/#pool pool.ntp.org iburst/' "$CHRONY_CONF" || true
@@ -93,26 +108,25 @@ systemctl restart chronyd
 chronyc sources || true
 
 echo "--- 6. Установка и настройка Web и DB (Apache + MariaDB) ---"
-# В ALT Linux пакеты могут называться чуть иначе, но эти имена стандартны
 apt-get install -y apache2 mariadb php8.2 apache2-mod_php8.2 php8.2-mysqli
 systemctl enable --now httpd2
 systemctl enable --now mariadb
 
-mkdir -p /mnt/add_cd
-mount /dev/sr0 /mnt/add_cd || true
-cp -r /mnt/add_cd/web /root/web || true
+# Копируем сайт из примонтированного диска
+if [[ -d /mnt/add_cd/web ]]; then
+  cp -r /mnt/add_cd/web /root/web || true
+else
+  echo "ВНИМАНИЕ: Папка /mnt/add_cd/web не найдена. Сайт не будет скопирован."
+fi
 
 echo "--- 7. Настройка MariaDB ---"
-# Автоматический ответ на все вопросы mysql_secure_installation
 printf 'y\ny\n123qweR%%\n123qweR%%\ny\ny\ny\ny\n' | mysql_secure_installation || true
 
-# Создание базы, импорт дампа и создание пользователя
 mysql -u root -p'123qweR%' -e "CREATE DATABASE IF NOT EXISTS webdb;" || true
 mysql -u root -p'123qweR%' webdb < /root/web/dump.sql || true
 mysql -u root -p'123qweR%' -e "CREATE USER IF NOT EXISTS 'web'@'%' IDENTIFIED BY 'P@ssw0rd'; GRANT ALL PRIVILEGES ON webdb.* TO 'web'@'%'; FLUSH PRIVILEGES;" || true
 
 echo "--- 8. Настройка PHP приложения ---"
-# Проверяем и заменяем параметры подключения в index.php
 if [[ -f /root/web/index.php ]]; then
   sed -i 's/\$servername = .*/\$servername = "localhost";/' /root/web/index.php
   sed -i 's/\$username = .*/\$username = "web";/' /root/web/index.php
@@ -120,17 +134,15 @@ if [[ -f /root/web/index.php ]]; then
   sed -i 's/\$dbname = .*/\$dbname = "webdb";/' /root/web/index.php
 fi
 
-cp /root/web/index.php /var/www/html/
+cp /root/web/index.php /var/www/html/ || true
 rm -f /var/www/index.html
 cp /root/web/logo.png /var/www/html/logo.png || true
 
-# Включение модуля PHP и перезапуск
 a2enmod mod_php8.2 || true
 systemctl restart httpd2
 
 echo "Готово! Настройка HQ-SRV (M2) завершена."
 
-# Очистка истории команд
 history -c || true
 history -w || true
 rm -f /root/.bash_history

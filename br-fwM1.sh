@@ -7,7 +7,7 @@ if [[ "${EUID}" -ne 0 ]]; then
 fi
 
 echo "--- 1. Hostname и /etc/resolv.conf ---"
-hostnamectl set-hostname br-rtr.au-team.irpo
+hostnamectl set-hostname br-fw.au-team.irpo
 
 cat <<'EOF' > /etc/resolv.conf
 nameserver 8.8.8.8

@@ -129,7 +129,7 @@ systemctl restart frr
 vtysh <<'EOF'
 configure terminal
 router ospf
- network 10.0.0.0/30 area 0
+ network 10.10.10.0/30 area 0
  network 192.168.10.0/28 area 0
 exit
 interface gre1

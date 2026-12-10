@@ -129,11 +129,11 @@ vtysh <<'EOF'
 configure terminal
 router ospf
  network 10.0.0.0/30 area 0
- network 192.168.3.0/28 area 0
+ network 192.168.10.0/28 area 0
 exit
 interface gre1
  ip ospf authentication message-digest
- ip ospf message-digest-key 1 md5 123qweR%
+ ip ospf message-digest-key 1 md5 P@ssw0rd
 exit
 do write memory
 quit

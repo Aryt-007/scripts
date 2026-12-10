@@ -139,7 +139,7 @@ router ospf
 exit
 interface gre1
  ip ospf authentication message-digest
- ip ospf message-digest-key 1 md5 123qweR%
+ ip ospf message-digest-key 1 md5 P@ssw0rd
 exit
 do write memory
 quit

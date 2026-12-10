@@ -40,6 +40,7 @@ REBOOT_JOBS=(
   "# m h  dom mon dow   command"
   "@reboot /bin/systemctl restart networking"
   "@reboot /bin/systemctl restart frr"
+  "@reboot /bin/systemctl restart isc-dhcp-server"
   "@reboot /sbin/iptables-restore < /root/iptables_rules"
   "@reboot /sbin/sysctl -p"
 )

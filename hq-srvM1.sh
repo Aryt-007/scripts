@@ -28,6 +28,7 @@ REBOOT_JOBS=(
   $'#|\t|\t|\t|\tday of the week (0-6 with 0=Sunday).'
   $'#|\t|\t|\t|\t|\tcommands'
   "@reboot /bin/systemctl restart network"
+  "@reboot /bin/systemctl restart dnsmasq"
 )
 
 NEW_CRON_TMP="$(mktemp)"

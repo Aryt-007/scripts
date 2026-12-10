@@ -32,14 +32,14 @@ systemctl enable --now samba
 
 # Добавляем интерфейсы в [global] с ДВУМЯ ТАБАМИ
 if ! grep -q "interfaces = lo enp0s3" /etc/samba/smb.conf; then
-  sed -i "/^\[global\]/a \\\t\tinterfaces = lo enp0s3\n\t\tbind interfaces only = yes" /etc/samba/smb.conf
+  sed -i "/^\[global\]/a \\\tinterfaces = lo enp0s3\n\tbind interfaces only = yes" /etc/samba/smb.conf
 fi
 systemctl restart samba
 samba-tool domain info 127.0.0.1 || true
 
 # Безопасное добавление в /etc/hosts
 if ! grep -q "br-srv.au-team.irpo" /etc/hosts; then
-  echo "127.0.0.1 br-srv.au-team.irpo" >> /etc/hosts
+  echo "127.0.0.1\tbr-srv.au-team.irpo" >> /etc/hosts
 fi
 
 echo "--- 2. Создание пользователей и групп Samba ---"

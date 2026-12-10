@@ -94,6 +94,7 @@ vtysh <<'EOF'
 configure terminal
 router ospf
  network 192.168.10.0/28 area 0
+ network 192.168.3.0/28 area 0
 exit
 interface gre1
  ip ospf authentication message-digest

@@ -39,7 +39,7 @@ samba-tool domain info 127.0.0.1 || true
 
 # Безопасное добавление в /etc/hosts
 if ! grep -q "br-srv.au-team.irpo" /etc/hosts; then
-  echo "127.0.0.1\tbr-srv.au-team.irpo" >> /etc/hosts
+  printf "127.0.0.1\tbr-srv.au-team.irpo\n" >> /etc/hosts
 fi
 
 echo "--- 2. Создание пользователей и групп Samba ---"

@@ -27,7 +27,27 @@ samba-tool domain provision \
   --option="dns forwarder=192.168.1.2" \
   --use-rfc2307
 
-cp /var/lib/samba/private/krb5.conf /etc/krb5.conf
+# Создание правильного krb5.conf
+cat <<'EOF' > /etc/krb5.conf
+[libdefaults]
+    default_realm = AU-TEAM.IRPO
+    dns_lookup_realm = false
+    dns_lookup_kdc = false
+    ticket_lifetime = 24h
+    renew_lifetime = 7d
+    forwardable = true
+
+[realms]
+    AU-TEAM.IRPO = {
+        kdc = 192.168.3.2
+        admin_server = 192.168.3.2
+    }
+
+[domain_realm]
+    .au-team.irpo = AU-TEAM.IRPO
+    au-team.irpo = AU-TEAM.IRPO
+EOF
+
 systemctl enable --now samba
 
 # Добавляем интерфейсы в [global] с ДВУМЯ ТАБАМИ
@@ -37,7 +57,7 @@ fi
 systemctl restart samba
 samba-tool domain info 127.0.0.1 || true
 
-# Безопасное добавление в /etc/hosts
+# Безопасное добавление в /etc/hosts (используем printf для табуляции)
 if ! grep -q "br-srv.au-team.irpo" /etc/hosts; then
   printf "127.0.0.1\tbr-srv.au-team.irpo\n" >> /etc/hosts
 fi
@@ -54,8 +74,8 @@ apt-repo add rpm http://altrepo.ru/local-p10 noarch local-p10 || true
 apt-get update -y
 apt-get install -y sudo-samba-schema
 
+# ВАЖНО: Эти команды требуют интерактивного ввода, поэтому || true
 sudo-schema-apply || true
-
 create-sudo-rule || true
 
 echo "--- 4. Настройка Chrony (NTP) ---"
@@ -84,7 +104,7 @@ if ! grep -q "^\[clients\]" "$ANSIBLE_HOSTS" 2>/dev/null; then
   cat <<'EOF' >> "$ANSIBLE_HOSTS"
 [clients]
 hq-rtr ansible_host=192.168.1.1 ansible_user=net_admin ansible_port=2027
-br-rtr ansible_host=192.168.3.1 ansible_user=net_admin ansible_port=2027
+br-rtr ansible_host=192.168.10.1 ansible_user=net_admin ansible_port=2027
 hq-srv ansible_host=192.168.1.2 ansible_user=sshuser ansible_port=2027
 hq-cli ansible_host=192.168.2.2 ansible_user=sshuser ansible_port=2027
 EOF
@@ -92,7 +112,7 @@ fi
 
 ssh-keygen -t rsa -N "" -f /root/.ssh/id_rsa || true
 sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 net_admin@192.168.1.1 || true
-sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 net_admin@192.168.3.1 || true
+sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 net_admin@192.168.10.1 || true
 sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 sshuser@192.168.1.2 || true
 sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 sshuser@192.168.2.2 || true
 

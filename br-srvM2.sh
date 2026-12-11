@@ -54,17 +54,9 @@ apt-repo add rpm http://altrepo.ru/local-p10 noarch local-p10 || true
 apt-get update -y
 apt-get install -y sudo-samba-schema
 
-cat <<EOF | sudo-schema-apply || true
-Administrator
-123qweR%
-123qweR%
-EOF
+sudo-schema-apply || true
 
-cat <<EOF | create-sudo-rule || true
-hq_rules
-/usr/bin/id
-%hq
-EOF
+create-sudo-rule || true
 
 echo "--- 4. Настройка Chrony (NTP) ---"
 CHRONY_CONF="/etc/chrony.conf"

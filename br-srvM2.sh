@@ -76,7 +76,9 @@ apt-get install -y sudo-samba-schema
 
 # ВАЖНО: Эти команды требуют интерактивного ввода, поэтому || true
 sudo-schema-apply || true
+read -r
 create-sudo-rule || true
+read -r
 
 echo "--- 4. Настройка Chrony (NTP) ---"
 CHRONY_CONF="/etc/chrony.conf"
@@ -115,6 +117,8 @@ sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 net_admin@
 sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 net_admin@192.168.10.1 || true
 sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 sshuser@192.168.1.2 || true
 sshpass -p 'P@ssw0rd' ssh-copy-id -o StrictHostKeyChecking=no -p 2027 sshuser@192.168.2.2 || true
+
+read -r
 
 ANSIBLE_CFG="/etc/ansible/ansible.cfg"
 mkdir -p /etc/ansible

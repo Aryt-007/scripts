@@ -147,7 +147,7 @@ no-hosts
 
 address=/docker.au-team.irpo/172.16.1.1
 address=/web.au-team.irpo/172.16.2.1
-address=/br-rtr.au-team.irpo/192.168.3.1
+address=/br-rtr.au-team.irpo/192.168.10.1
 address=/br-fw.au-team.irpo/192.168.10.2
 address=/hq-rtr.au-team.irpo/192.168.1.1
 address=/hq-cli.au-team.irpo/192.168.2.2

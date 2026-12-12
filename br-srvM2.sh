@@ -76,9 +76,7 @@ apt-get install -y sudo-samba-schema
 
 # ВАЖНО: Эти команды требуют интерактивного ввода, поэтому || true
 sudo-schema-apply || true
-read -r
 create-sudo-rule || true
-read -r
 
 echo "--- 4. Настройка Chrony (NTP) ---"
 CHRONY_CONF="/etc/chrony.conf"

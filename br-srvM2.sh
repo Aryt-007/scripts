@@ -196,9 +196,9 @@ services:
     container_name: db
     restart: always
     environment:
-      MARIADB_NAME: testdb
+      MARIADB_DATABASE: testdb
       MARIADB_USER: test
-      MARIADB_PASS: P@ssw0rd
+      MARIADB_PASSWORD: P@ssw0rd
       MARIADB_ROOT_PASSWORD: 123qweR%
     volumes:
       - /root/testapp/db_data:/var/lib/mysql

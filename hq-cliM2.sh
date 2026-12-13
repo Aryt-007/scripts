@@ -9,22 +9,26 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 
 echo "--- ВНИМАНИЕ! ---"
-echo "Для входа в домен (acc) в Astra Linux обычно используется GUI (Astra Control Center)."
-echo "Если хотите сделать это через терминал, раскомментируйте команду ниже и укажите правильные данные:"
-echo "# system-auth write ad au-team.irpo hq-cli au-team administrator '123qweR%'"
+echo "Для входа в домен (acc) в ALT Linux обычно используется GUI (Центр управления системой)."
+echo "Если вы уже ввели машину в домен через GUI, скрипт просто настроит остальное."
 echo "--------------------"
 
-echo "--- 1. Установка пакетов AD и admc ---"
+echo "--- 1. Установка пакетов AD и обновление системы ---"
 apt-get update -y
-apt-get install -y task-auth-ad-sssd admc libsss_sudo nfs-clients || apt-get install -y nfs-common
+# Исправляем конфликт alterator-datetime
+apt-get dist-upgrade -y || true
+apt-get install -f -y || true
+
+apt-get install -y task-auth-ad-sssd admc libsss_sudo nfs-clients
+
 # Вход в домен (если не сделано через GUI)
-# system-auth write ad au-team.irpo hq-cli au-team administrator '123qweR%' || true
+system-auth write ad au-team.irpo hq-cli au-team administrator '123qweR%' || true
 
 echo "--- 2. Настройка Sudo правил через AD (аналог admc) ---"
 # Получаем билет Kerberos
 echo '123qweR%' | kinit administrator || true
 
-# Модифицируем атрибуты hq_rules через ldbmodify (аналог действий в admc)
+# Модифицируем атрибуты hq_rules через ldbmodify (аналог действий в admc GUI)
 LDIF_FILE=$(mktemp)
 cat <<'EOF' > "$LDIF_FILE"
 dn: CN=hq_rules,CN=sudo,DC=au-team,DC=irpo
@@ -50,11 +54,7 @@ if [[ -f "$SSSD_CONF" ]]; then
   sed -i -E 's/^\s*services\s*=.*/services = nss, pam, sudo/' "$SSSD_CONF"
   # Добавляем [pam], если нет
   if ! grep -q '^\[pam\]' "$SSSD_CONF"; then
-    cat <<'EOF' >> "$SSSD_CONF"
-
-[pam]
-sudo_provider = ad
-EOF
+    printf '\n[pam]\nsudo_provider = ad\n' >> "$SSSD_CONF"
   elif ! grep -q 'sudo_provider = ad' "$SSSD_CONF"; then
     sed -i '/^\[pam\]/a sudo_provider = ad' "$SSSD_CONF"
   fi
@@ -92,7 +92,7 @@ EOF
 systemctl daemon-reload
 systemctl enable --now mnt-nfs.mount || true
 mount -a
-df -h
+df -h || true
 touch /mnt/nfs/vfptest || true
 
 echo "--- 6. Настройка Chrony (NTP) ---"
@@ -101,7 +101,7 @@ if [[ -f "$CHRONY_CONF" ]]; then
   sed -i -E 's/^\s*pool\s+pool\.ntp\.org\s+iburst/#pool pool.ntp.org iburst/' "$CHRONY_CONF" || true
   sed -i -E 's/^\s*rtcsync/#rtcsync/' "$CHRONY_CONF" || true
   if ! grep -q "server 172.16.1.1 iburst" "$CHRONY_CONF"; then
-    echo "server 172.16.1.1 iburst" >> "$CHRONY_CONF"
+    sed -i "1i server 172.16.1.1 iburst" "$CHRONY_CONF"
   fi
 fi
 systemctl restart chronyd
@@ -117,19 +117,23 @@ usermod -aG wheel sshuser || true
 
 echo "--- 8. Настройка sudoers (с табом и %) ---"
 SUDOERS_FILE="/etc/sudoers"
+# В ALT Linux группа называется wheel, но если в задании написано WHEEL_USERS, используем его
 SUDO_LINE=$'%WHEEL_USERS\tALL=(ALL:ALL) NOPASSWD:ALL'
+# Также добавим стандартную группу wheel на всякий случай
+SUDO_LINE2=$'%wheel\tALL=(ALL:ALL) NOPASSWD:ALL'
 
-if ! grep -Fqx "$SUDO_LINE" "$SUDOERS_FILE"; then
-  SUDO_TMP="$(mktemp)"
-  cat "$SUDOERS_FILE" > "$SUDO_TMP"
-  printf '%s\n' "$SUDO_LINE" >> "$SUDO_TMP"
-  visudo -cf "$SUDO_TMP"
-  cat "$SUDO_TMP" > "$SUDOERS_FILE"
-  rm -f "$SUDO_TMP"
-fi
+for line in "$SUDO_LINE" "$SUDO_LINE2"; do
+  if ! grep -Fqx "$line" "$SUDOERS_FILE"; then
+    SUDO_TMP="$(mktemp)"
+    cat "$SUDOERS_FILE" > "$SUDO_TMP"
+    printf '%s\n' "$line" >> "$SUDO_TMP"
+    visudo -cf "$SUDO_TMP"
+    cat "$SUDO_TMP" > "$SUDOERS_FILE"
+    rm -f "$SUDO_TMP"
+  fi
+done
 
-echo "--- 9. Настройка OpenSSH Server ---"
-apt-get install -y openssh-server
+echo "--- 9. Настройка SSH Server ---"
 SSHD_CONFIG="/etc/openssh/sshd_config"
 if [[ ! -f "$SSHD_CONFIG" && -f /etc/ssh/sshd_config ]]; then
   mkdir -p /etc/openssh
@@ -159,7 +163,7 @@ EOF
 apply_sshd_top_block
 
 sshd -t
-systemctl restart sshd
+systemctl restart sshd || systemctl restart ssh || true
 
 echo "--- 10. Установка браузера Yandex ---"
 apt-get install -y yandex-browser-stable || true

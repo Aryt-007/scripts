@@ -25,7 +25,6 @@ mkfs.ext4 -F /dev/md0p1 || true
 
 mkdir -p /raid
 mount /dev/md0p1 /raid || true
-lsblk || true
 
 echo "--- 3. Настройка automount ---"
 cat <<'EOF' > /etc/systemd/system/raid.mount
@@ -43,8 +42,8 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
+systemctl enable --now raid.mount || true
 mount -a
-df -h || true
 
 echo "--- 4. Настройка NFS ---"
 apt-get install -y nfs-server
@@ -57,9 +56,7 @@ if ! grep -q "/raid/nfs" "$EXPORTS_FILE" 2>/dev/null; then
 fi
 
 exportfs -a
-exportfs -v || true
 systemctl enable --now nfs-server
-systemctl status nfs-server --no-pager || true
 
 echo "--- 5. Настройка Chrony ---"
 CHRONY_CONF="/etc/chrony.conf"
@@ -71,7 +68,6 @@ if [[ -f "$CHRONY_CONF" ]]; then
   fi
 fi
 systemctl restart chronyd
-chronyc sources || true
 
 echo "--- 6. Установка Web и DB ---"
 apt-get install -y apache2 mariadb php8.2 apache2-mod_php8.2 php8.2-mysqli
@@ -79,45 +75,41 @@ systemctl enable --now httpd2
 systemctl enable --now mariadb
 
 echo "--- 7. Настройка MariaDB ---"
-# Инициализация базы (на случай если ALT Linux не сделал это сам)
+# Ждем запуска MariaDB
+sleep 3
+
+# Инициализация базы, если ее нет (частая проблема в ALT Linux)
 if [ ! -d "/var/lib/mysql/mysql" ]; then
-    echo "Инициализация MariaDB..."
     systemctl stop mariadb 2>/dev/null || true
     mysql_install_db --user=mysql --datadir=/var/lib/mysql --force || true
     chown -R mysql:mysql /var/lib/mysql
     systemctl start mariadb
+    sleep 3
 fi
 
-# Даем MariaDB время на запуск
-sleep 3
-
-# Пропускаем mysql_secure_installation, так как он ломается в скрипте.
-# Выполняем нужные SQL команды напрямую:
+# Создаем БД и импортируем дамп
 mysql -e "CREATE DATABASE IF NOT EXISTS webdb;" || true
+if [[ -f /root/web/dump.sql ]]; then
+  mysql webdb < /root/web/dump.sql || true
+fi
+
+# Создаем пользователя для сайта
+mysql -e "CREATE USER IF NOT EXISTS 'web'@'%' IDENTIFIED BY 'P@ssw0rd';" || true
+mysql -e "GRANT ALL PRIVILEGES ON webdb.* TO 'web'@'%';" || true
+mysql -e "FLUSH PRIVILEGES;" || true
 
 echo "--- 8. Настройка Apache и PHP ---"
 # Монтируем Additional.iso
 mkdir -p /mnt/add_cd
 mount /dev/sr0 /mnt/add_cd 2>/dev/null || true
 
-# Копируем сайт
+# Копируем сайт (проверяем, что диск примонтирован)
 if [[ -d /mnt/add_cd/web ]]; then
-  cp -r /mnt/add_cd/web /root/web || true
+  rm -rf /root/web
+  cp -r /mnt/add_cd/web /root/web
 else
-  echo "ВНИМАНИЕ: /mnt/add_cd/web не найден!"
+  echo "ВНИМАНИЕ: Папка /mnt/add_cd/web не найдена! Проверьте, подключен ли Additional.iso в VirtualBox."
 fi
-
-# Импорт базы данных (только если файл существует)
-if [[ -f /root/web/dump.sql ]]; then
-  mysql webdb < /root/web/dump.sql || true
-else
-  echo "ВНИМАНИЕ: Дамп базы (/root/web/dump.sql) не найден!"
-fi
-
-# Создание пользователя
-mysql -e "CREATE USER IF NOT EXISTS 'web'@'%' IDENTIFIED BY 'P@ssw0rd';" || true
-mysql -e "GRANT ALL PRIVILEGES ON webdb.* TO 'web'@'%';" || true
-mysql -e "FLUSH PRIVILEGES;" || true
 
 # Правим index.php
 if [[ -f /root/web/index.php ]]; then
@@ -125,21 +117,26 @@ if [[ -f /root/web/index.php ]]; then
   sed -i 's/\$username = .*/\$username = "web";/' /root/web/index.php
   sed -i 's/\$password = .*/\$password = "P@ssw0rd";/' /root/web/index.php
   sed -i 's/\$dbname = .*/\$dbname = "webdb";/' /root/web/index.php
+else
+  echo "ОШИБКА: Файл /root/web/index.php не найден!"
 fi
 
-# Копируем файлы в директорию веб-сервера
+# Очищаем стандартную страницу Apache и копируем нашу
+rm -f /var/www/html/index.html
 cp /root/web/index.php /var/www/html/ || true
-rm -f /var/www/index.html
 cp /root/web/logo.png /var/www/html/logo.png || true
 
-# Включаем модуль PHP и перезапускаем
+# Даем права
+chown -R apache:apache /var/www/html || chown -R www-data:www-data /var/www/html || true
+chmod 755 /var/www/html
+
+# Включаем модуль PHP и перезапускаем Apache
 a2enmod mod_php8.2 || true
 systemctl restart httpd2
 
 echo "Готово! Настройка HQ-SRV (M2) завершена."
 echo "Проверка: на HQ-CLI введите http://192.168.1.2"
 
-# Очистка истории
 history -c || true
 history -w || true
 rm -f /root/.bash_history

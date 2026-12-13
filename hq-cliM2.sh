@@ -13,22 +13,20 @@ echo "Для входа в домен (acc) в ALT Linux обычно испол
 echo "Если вы уже ввели машину в домен через GUI, скрипт просто настроит остальное."
 echo "--------------------"
 
-echo "--- 1. Установка пакетов AD и обновление системы ---"
+echo "--- 1. Устранение конфликта пакетов и установка AD ---"
 apt-get update -y
-# Исправляем конфликт alterator-datetime
+# Удаляем конфликтующий пакет, чтобы освободить файлы
+apt-get remove -y alterator-datetime || true
+# Обновляем систему и чиним зависимости
 apt-get dist-upgrade -y || true
 apt-get install -f -y || true
 
+# Устанавливаем AD-пакеты и правильный NFS-клиент для ALT Linux
 apt-get install -y task-auth-ad-sssd admc libsss_sudo nfs-clients
 
-# Вход в домен (если не сделано через GUI)
-system-auth write ad au-team.irpo hq-cli au-team administrator '123qweR%' || true
-
 echo "--- 2. Настройка Sudo правил через AD (аналог admc) ---"
-# Получаем билет Kerberos
 echo '123qweR%' | kinit administrator || true
 
-# Модифицируем атрибуты hq_rules через ldbmodify (аналог действий в admc GUI)
 LDIF_FILE=$(mktemp)
 cat <<'EOF' > "$LDIF_FILE"
 dn: CN=hq_rules,CN=sudo,DC=au-team,DC=irpo
@@ -50,9 +48,7 @@ control sudo public || true
 echo "--- 3. Настройка SSSD (sudo) ---"
 SSSD_CONF="/etc/sssd/sssd.conf"
 if [[ -f "$SSSD_CONF" ]]; then
-  # Добавляем sudo в services
   sed -i -E 's/^\s*services\s*=.*/services = nss, pam, sudo/' "$SSSD_CONF"
-  # Добавляем [pam], если нет
   if ! grep -q '^\[pam\]' "$SSSD_CONF"; then
     printf '\n[pam]\nsudo_provider = ad\n' >> "$SSSD_CONF"
   elif ! grep -q 'sudo_provider = ad' "$SSSD_CONF"; then
@@ -117,9 +113,7 @@ usermod -aG wheel sshuser || true
 
 echo "--- 8. Настройка sudoers (с табом и %) ---"
 SUDOERS_FILE="/etc/sudoers"
-# В ALT Linux группа называется wheel, но если в задании написано WHEEL_USERS, используем его
 SUDO_LINE=$'%WHEEL_USERS\tALL=(ALL:ALL) NOPASSWD:ALL'
-# Также добавим стандартную группу wheel на всякий случай
 SUDO_LINE2=$'%wheel\tALL=(ALL:ALL) NOPASSWD:ALL'
 
 for line in "$SUDO_LINE" "$SUDO_LINE2"; do
@@ -170,7 +164,6 @@ apt-get install -y yandex-browser-stable || true
 
 echo "Готово! Настройка HQ-CLI (M2) завершена."
 
-# Очистка истории команд
 history -c || true
 history -w || true
 rm -f /root/.bash_history

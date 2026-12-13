@@ -8,27 +8,35 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive
 
-echo "--- ВНИМАНИЕ! ---"
-echo "Для входа в домен (acc) в ALT Linux обычно используется GUI (Центр управления системой)."
-echo "Если вы уже ввели машину в домен через GUI, скрипт просто настроит остальное."
-echo "--------------------"
+# Параметры домена
+DOMAIN="au-team.irpo"
+WORKGROUP="au-team"
+HOSTNAME="hq-cli"
+ADMIN_USER="administrator"
+ADMIN_PASS="123qweR%"
 
-echo "--- 1. Устранение конфликта пакетов и установка AD ---"
+echo "--- 1. Установка пакетов и ввод в домен ---"
 apt-get update -y
-# Удаляем конфликтующий пакет, чтобы освободить файлы
+# Устраняем возможный конфликт пакетов в ALT Linux
 apt-get remove -y alterator-datetime || true
-# Обновляем систему и чиним зависимости
-# apt-get dist-upgrade -y || true
-apt-get install -f -y || true
+#apt-get dist-upgrade -y || true
+#apt-get install -f -y || true
 
-# Устанавливаем AD-пакеты и правильный NFS-клиент для ALT Linux
+# Устанавливаем всё необходимое для AD, Sudo и NFS
 apt-get install -y task-auth-ad-sssd admc libsss_sudo nfs-clients
 
-echo "--- 2. Настройка Sudo правил через AD (аналог admc) ---"
-echo '123qweR%' | kinit administrator || true
+# Ввод в домен (неинтерактивно)
+# Если машина уже введена в домен, команда может выдать ошибку, поэтому используем || true
+echo "Ввод в домен ${DOMAIN}..."
+system-auth write ad "${DOMAIN}" "${HOSTNAME}" "${WORKGROUP}" "${ADMIN_USER}" "${ADMIN_PASS}" || true
 
+echo "--- 2. Настройка Sudo правил через AD (аналог admc) ---"
+# Получаем билет Kerberos для администратора
+echo "${ADMIN_PASS}" | kinit "${ADMIN_USER}" || true
+
+# Модифицируем атрибуты hq_rules через ldbmodify (аналог действий в admc GUI)
 LDIF_FILE=$(mktemp)
-cat <<'EOF' > "$LDIF_FILE"
+cat <<EOF > "$LDIF_FILE"
 dn: CN=hq_rules,CN=sudo,DC=au-team,DC=irpo
 changetype: modify
 replace: sudoCommand
@@ -40,15 +48,18 @@ sudoOption: !authenticate
 -
 EOF
 
-ldbmodify -H ldap://br-srv.au-team.irpo -U administrator%123qweR% -f "$LDIF_FILE" || echo "Не удалось применить настройки AD через CLI. Сделайте это вручную в admc!"
+ldbmodify -H ldap://br-srv.au-team.irpo -U "${ADMIN_USER}%${ADMIN_PASS}" -f "$LDIF_FILE" || echo "Не удалось применить настройки AD через CLI. Сделайте это вручную в admc!"
 rm -f "$LDIF_FILE"
 
+# Разрешаем использование sudo всем пользователям (или группе wheel)
 control sudo public || true
 
 echo "--- 3. Настройка SSSD (sudo) ---"
 SSSD_CONF="/etc/sssd/sssd.conf"
 if [[ -f "$SSSD_CONF" ]]; then
+  # Добавляем sudo в services
   sed -i -E 's/^\s*services\s*=.*/services = nss, pam, sudo/' "$SSSD_CONF"
+  # Добавляем [pam], если нет
   if ! grep -q '^\[pam\]' "$SSSD_CONF"; then
     printf '\n[pam]\nsudo_provider = ad\n' >> "$SSSD_CONF"
   elif ! grep -q 'sudo_provider = ad' "$SSSD_CONF"; then
@@ -113,6 +124,7 @@ usermod -aG wheel sshuser || true
 
 echo "--- 8. Настройка sudoers (с табом и %) ---"
 SUDOERS_FILE="/etc/sudoers"
+# В ALT Linux группа называется wheel, но в задании указана WHEEL_USERS
 SUDO_LINE=$'%WHEEL_USERS\tALL=(ALL:ALL) NOPASSWD:ALL'
 SUDO_LINE2=$'%wheel\tALL=(ALL:ALL) NOPASSWD:ALL'
 
@@ -164,6 +176,7 @@ apt-get install -y yandex-browser-stable || true
 
 echo "Готово! Настройка HQ-CLI (M2) завершена."
 
+# Очистка истории команд
 history -c || true
 history -w || true
 rm -f /root/.bash_history

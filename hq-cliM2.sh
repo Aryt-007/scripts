@@ -17,16 +17,23 @@ ADMIN_USER="administrator"
 ADMIN_PASS="123qweR%"
 DC_IP="192.168.3.2" # IP-адрес BR-SRV (контроллера домена)
 
-echo "--- 0. Подготовка системы (FQDN, hosts, krb5.conf) ---"
+echo "--- 0. Подготовка системы (DNS, hosts, krb5.conf) ---"
 # Устанавливаем полное имя хоста (FQDN)
 hostnamectl set-hostname "${HOSTNAME}.${DOMAIN}"
 
-# Добавляем запись в /etc/hosts, чтобы система знала, где искать контроллер домена
+# Настраиваем DNS для разрешения имён в домене
+cat <<EOF > /etc/resolv.conf
+nameserver ${DC_IP}
+nameserver 8.8.8.8
+search ${DOMAIN}
+EOF
+
+# Добавляем запись в /etc/hosts
 if ! grep -q "${DC_IP}.*${DOMAIN}" /etc/hosts; then
     echo "${DC_IP} ${DOMAIN} br-srv" >> /etc/hosts
 fi
 
-# Создаем правильный конфиг Kerberos, иначе kinit не сможет найти домен
+# Создаем правильный конфиг Kerberos
 cat <<EOF > /etc/krb5.conf
 [libdefaults]
     default_realm = ${REALM}
@@ -40,6 +47,7 @@ cat <<EOF > /etc/krb5.conf
     ${REALM} = {
         kdc = ${DC_IP}
         admin_server = ${DC_IP}
+        default_domain = ${DOMAIN}
     }
 
 [domain_realm]
@@ -53,19 +61,17 @@ apt-get remove -y alterator-datetime || true
 apt-get dist-upgrade -y || true
 apt-get install -f -y || true
 
-# Устанавливаем всё необходимое для AD, Sudo, NFS и Samba-утилиты (ldbmodify)
+# Устанавливаем всё необходимое, включая ldb-tools для ldbmodify
 apt-get install -y task-auth-ad-sssd admc libsss_sudo nfs-clients ldb-tools
 
 echo "--- 2. Ввод в домен ---"
-# Выполняем ввод в домен. Если машина уже введена, ошибка игнорируется.
 echo "Ввод в домен ${DOMAIN}..."
-system-auth write ad "${DOMAIN}" "${HOSTNAME}" "${WORKGROUP}" "${ADMIN_USER}" "${ADMIN_PASS}" || true
+# Теперь синтаксис полностью соответствует документации ALT Linux
+system-auth write ad "${REALM}" "${HOSTNAME}" "${WORKGROUP}" "${ADMIN_USER}" "${ADMIN_PASS}" || true
 
-echo "--- 3. Настройка Sudo правил через AD (аналог admc) ---"
-# Получаем билет Kerberos
+echo "--- 3. Настройка Sudo правил через AD ---"
 echo "${ADMIN_PASS}" | kinit "${ADMIN_USER}" || true
 
-# Модифицируем атрибуты hq_rules через ldbmodify
 LDIF_FILE=$(mktemp)
 cat <<EOF > "$LDIF_FILE"
 dn: CN=hq_rules,CN=sudo,DC=au-team,DC=irpo
@@ -79,8 +85,7 @@ sudoOption: !authenticate
 -
 EOF
 
-# Используем ldbmodify с указанием сервера
-ldbmodify -H ldap://br-srv.au-team.irpo -U "${ADMIN_USER}%${ADMIN_PASS}" -f "$LDIF_FILE" || echo "Не удалось применить настройки AD через CLI. Сделайте это вручную в admc!"
+ldbmodify -H ldap://${DC_IP} -U "${ADMIN_USER}%${ADMIN_PASS}" -f "$LDIF_FILE" || echo "Не удалось применить настройки AD через CLI. Сделайте это вручную в admc!"
 rm -f "$LDIF_FILE"
 
 control sudo public || true

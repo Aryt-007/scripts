@@ -18,7 +18,7 @@ apt-get update -y
 # Удаляем конфликтующий пакет, чтобы освободить файлы
 apt-get remove -y alterator-datetime || true
 # Обновляем систему и чиним зависимости
-apt-get dist-upgrade -y || true
+# apt-get dist-upgrade -y || true
 apt-get install -f -y || true
 
 # Устанавливаем AD-пакеты и правильный NFS-клиент для ALT Linux

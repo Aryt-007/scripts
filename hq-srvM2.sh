@@ -32,8 +32,13 @@ else
   echo "Диск объемом ~930 МБ не найден. Пропускаем монтирование."
 fi
 
-echo "--- 3. Создание RAID 0 из свободных дисков ---"
-DISKS=$(lsblk -dpno NAME,TYPE,MOUNTPOINT | awk '$2=="disk" && $1!="/dev/sda" && $1!="/dev/sr0" && $3=="" {print $1}')
+echo "--- 3. Автопоиск дисков по 1 ГБ и создание RAID 0 ---"
+# Ждем, пока система 100% увидит новые диски
+sleep 2
+udevadm settle || true
+
+# Ищем диски, размер которых равен 1G (как на твоем скриншоте)
+DISKS=$(lsblk -dpno NAME,SIZE | awk '$2=="1G" {print $1}')
 
 DISK_COUNT=$(echo "$DISKS" | wc -w)
 if [[ "$DISK_COUNT" -ge 2 ]]; then
@@ -41,12 +46,21 @@ if [[ "$DISK_COUNT" -ge 2 ]]; then
   DISK2=$(echo "$DISKS" | awk '{print $2}')
   echo "Создаем RAID 0 из: $DISK1 и $DISK2"
   
+  # Очищаем старые суперблоки, чтобы mdadm не ругался
+  wipefs -a "$DISK1" || true
+  wipefs -a "$DISK2" || true
+
   mdadm --create /dev/md0 --level=0 --raid-devices=2 "$DISK1" "$DISK2" --force || true
-  sleep 2
+  sleep 3
+  udevadm settle || true
+  
   mdadm --detail --scan > /etc/mdadm.conf
 
+  # Автоматическое создание раздела через fdisk
   echo -e "n\np\n1\n\n\nw" | fdisk /dev/md0 || true
-  sleep 2
+  sleep 3
+  udevadm settle || true
+  
   mkfs.ext4 -F /dev/md0p1
 
   mkdir -p /raid
@@ -71,7 +85,7 @@ EOF
   mount -a
   df -h
 else
-  echo "ВНИМАНИЕ: Найдено менее 2 жестких дисков для RAID. Пропускаем создание RAID."
+  echo "ВНИМАНИЕ: Найдено менее 2 дисков по 1 ГБ для RAID (найдено: $DISK_COUNT). Пропускаем создание RAID."
   mkdir -p /raid
 fi
 
@@ -117,7 +131,6 @@ else
 fi
 
 echo "--- 7. Настройка MariaDB (по инструкции) ---"
-# Команды выполняются без интерактива, эмулируя ручной ввод в mysql
 mysql -e "CREATE DATABASE IF NOT EXISTS webdb;" || true
 mysql webdb < /root/web/dump.sql || true
 mysql -e "CREATE USER IF NOT EXISTS 'web'@'%' IDENTIFIED BY 'P@ssw0rd';" || true

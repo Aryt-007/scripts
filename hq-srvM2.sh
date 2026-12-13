@@ -16,11 +16,23 @@ fi
 systemctl restart dnsmasq
 
 echo "--- 2. Создание RAID 0 ---"
+# Загружаем модуль RAID и ждем устройства
+modprobe md_mod || true
+sleep 2
+
+# Останавливаем старый RAID, если был
+mdadm --stop /dev/md0 2>/dev/null || true
+# Очищаем суперблоки
+wipefs -a /dev/sdb 2>/dev/null || true
+wipefs -a /dev/sdc 2>/dev/null || true
+
+# Создаем RAID
 mdadm --create /dev/md0 --level=0 --raid-devices=2 /dev/sdb /dev/sdc --force || true
 mdadm --detail --scan > /etc/mdadm.conf || true
 
+# Разметка
 echo -e "n\np\n1\n\n\nw" | fdisk /dev/md0 || true
-sleep 1
+sleep 2
 mkfs.ext4 -F /dev/md0p1 || true
 
 mkdir -p /raid
@@ -44,6 +56,7 @@ EOF
 systemctl daemon-reload
 systemctl enable --now raid.mount || true
 mount -a
+df -h || true
 
 echo "--- 4. Настройка NFS ---"
 apt-get install -y nfs-server
@@ -75,68 +88,69 @@ systemctl enable --now httpd2
 systemctl enable --now mariadb
 
 echo "--- 7. Настройка MariaDB ---"
-# Ждем запуска MariaDB
-sleep 3
-
-# Инициализация базы, если ее нет (частая проблема в ALT Linux)
+# Инициализация базы, если она пустая (частая проблема в ALT Linux)
 if [ ! -d "/var/lib/mysql/mysql" ]; then
     systemctl stop mariadb 2>/dev/null || true
     mysql_install_db --user=mysql --datadir=/var/lib/mysql --force || true
     chown -R mysql:mysql /var/lib/mysql
     systemctl start mariadb
-    sleep 3
 fi
 
-# Создаем БД и импортируем дамп
+# Ждем полного запуска MariaDB
+sleep 4
+
+# Создаем базу данных
 mysql -e "CREATE DATABASE IF NOT EXISTS webdb;" || true
-if [[ -f /root/web/dump.sql ]]; then
-  mysql webdb < /root/web/dump.sql || true
-fi
 
-# Создаем пользователя для сайта
-mysql -e "CREATE USER IF NOT EXISTS 'web'@'%' IDENTIFIED BY 'P@ssw0rd';" || true
-mysql -e "GRANT ALL PRIVILEGES ON webdb.* TO 'web'@'%';" || true
-mysql -e "FLUSH PRIVILEGES;" || true
-
-echo "--- 8. Настройка Apache и PHP ---"
-# Монтируем Additional.iso
+echo "--- 8. Монтирование диска и копирование сайта ---"
 mkdir -p /mnt/add_cd
 mount /dev/sr0 /mnt/add_cd 2>/dev/null || true
 
-# Копируем сайт (проверяем, что диск примонтирован)
 if [[ -d /mnt/add_cd/web ]]; then
   rm -rf /root/web
   cp -r /mnt/add_cd/web /root/web
 else
-  echo "ВНИМАНИЕ: Папка /mnt/add_cd/web не найдена! Проверьте, подключен ли Additional.iso в VirtualBox."
+  echo "ВНИМАНИЕ: Папка /mnt/add_cd/web не найдена! Проверьте образ Additional.iso."
 fi
 
-# Правим index.php
+# Импорт базы данных
+if [[ -f /root/web/dump.sql ]]; then
+  mysql webdb < /root/web/dump.sql || true
+fi
+
+# Создание пользователя
+mysql -e "CREATE USER IF NOT EXISTS 'web'@'%' IDENTIFIED BY 'P@ssw0rd';" || true
+mysql -e "GRANT ALL PRIVILEGES ON webdb.* TO 'web'@'%';" || true
+mysql -e "FLUSH PRIVILEGES;" || true
+
+echo "--- 9. Настройка PHP приложения ---"
 if [[ -f /root/web/index.php ]]; then
+  # Подставляем правильные данные для БД
   sed -i 's/\$servername = .*/\$servername = "localhost";/' /root/web/index.php
   sed -i 's/\$username = .*/\$username = "web";/' /root/web/index.php
   sed -i 's/\$password = .*/\$password = "P@ssw0rd";/' /root/web/index.php
   sed -i 's/\$dbname = .*/\$dbname = "webdb";/' /root/web/index.php
+
+  # Копируем сайт в директорию Apache
+  rm -f /var/www/html/index.html
+  cp /root/web/index.php /var/www/html/index.php
+  cp /root/web/logo.png /var/www/html/logo.png 2>/dev/null || true
+  
+  # Выдаем права, чтобы Apache мог прочитать файлы
+  chown -R apache:apache /var/www/html 2>/dev/null || chown -R www-data:www-data /var/www/html 2>/dev/null || true
+  chmod -R 755 /var/www/html
 else
   echo "ОШИБКА: Файл /root/web/index.php не найден!"
 fi
 
-# Очищаем стандартную страницу Apache и копируем нашу
-rm -f /var/www/html/index.html
-cp /root/web/index.php /var/www/html/ || true
-cp /root/web/logo.png /var/www/html/logo.png || true
-
-# Даем права
-chown -R apache:apache /var/www/html || chown -R www-data:www-data /var/www/html || true
-chmod 755 /var/www/html
-
-# Включаем модуль PHP и перезапускаем Apache
+# Включаем PHP и перезапускаем Apache
 a2enmod mod_php8.2 || true
 systemctl restart httpd2
 
 echo "Готово! Настройка HQ-SRV (M2) завершена."
 echo "Проверка: на HQ-CLI введите http://192.168.1.2"
 
+# Очистка истории
 history -c || true
 history -w || true
 rm -f /root/.bash_history

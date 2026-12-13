@@ -11,20 +11,16 @@ export DEBIAN_FRONTEND=noninteractive
 echo "--- 1. Настройка dnsmasq ---"
 DNSMASQ_CONF="/etc/dnsmasq.conf"
 if ! grep -q "server=/au-team.irpo/192.168.3.2" "$DNSMASQ_CONF"; then
-  # Вставляем в начало файла (как в mcedit)
   sed -i "1i server=/au-team.irpo/192.168.3.2" "$DNSMASQ_CONF"
 fi
 systemctl restart dnsmasq
 
 echo "--- 2. Создание RAID 0 ---"
-# Создаем RAID
 mdadm --create /dev/md0 --level=0 --raid-devices=2 /dev/sdb /dev/sdc --force || true
 mdadm --detail --scan > /etc/mdadm.conf || true
 
-# Разметка через fdisk
 echo -e "n\np\n1\n\n\nw" | fdisk /dev/md0 || true
 sleep 1
-lsblk /dev/md0 || true
 mkfs.ext4 -F /dev/md0p1 || true
 
 mkdir -p /raid
@@ -66,7 +62,6 @@ systemctl enable --now nfs-server
 systemctl status nfs-server --no-pager || true
 
 echo "--- 5. Настройка Chrony ---"
-systemctl status chronyd --no-pager || true
 CHRONY_CONF="/etc/chrony.conf"
 if [[ -f "$CHRONY_CONF" ]]; then
   sed -i -E 's/^\s*pool\s+pool\.ntp\.org\s+iburst/#pool pool.ntp.org iburst/' "$CHRONY_CONF" || true
@@ -86,34 +81,43 @@ systemctl enable --now mariadb
 echo "--- 7. Настройка MariaDB ---"
 # Инициализация базы (на случай если ALT Linux не сделал это сам)
 if [ ! -d "/var/lib/mysql/mysql" ]; then
+    echo "Инициализация MariaDB..."
     systemctl stop mariadb 2>/dev/null || true
     mysql_install_db --user=mysql --datadir=/var/lib/mysql --force || true
     chown -R mysql:mysql /var/lib/mysql
     systemctl start mariadb
 fi
 
-# Автоматический ввод для mysql_secure_installation
-printf 'y\ny\n123qweR%%\n123qweR%%\ny\ny\ny\ny\n' | mysql_secure_installation || true
+# Даем MariaDB время на запуск
+sleep 3
 
-sleep 2
-
-# Создание БД и пользователя
+# Пропускаем mysql_secure_installation, так как он ломается в скрипте.
+# Выполняем нужные SQL команды напрямую:
 mysql -e "CREATE DATABASE IF NOT EXISTS webdb;" || true
-mysql webdb < /root/web/dump.sql || true
-mysql -e "CREATE USER IF NOT EXISTS 'web'@'%' IDENTIFIED BY 'P@ssw0rd';" || true
-mysql -e "GRANT ALL PRIVILEGES ON webdb.* TO 'web'@'%';" || true
-mysql -e "FLUSH PRIVILEGES;" || true
 
 echo "--- 8. Настройка Apache и PHP ---"
 # Монтируем Additional.iso
 mkdir -p /mnt/add_cd
 mount /dev/sr0 /mnt/add_cd 2>/dev/null || true
-ls -lah /mnt/add_cd || true
 
 # Копируем сайт
 if [[ -d /mnt/add_cd/web ]]; then
   cp -r /mnt/add_cd/web /root/web || true
+else
+  echo "ВНИМАНИЕ: /mnt/add_cd/web не найден!"
 fi
+
+# Импорт базы данных (только если файл существует)
+if [[ -f /root/web/dump.sql ]]; then
+  mysql webdb < /root/web/dump.sql || true
+else
+  echo "ВНИМАНИЕ: Дамп базы (/root/web/dump.sql) не найден!"
+fi
+
+# Создание пользователя
+mysql -e "CREATE USER IF NOT EXISTS 'web'@'%' IDENTIFIED BY 'P@ssw0rd';" || true
+mysql -e "GRANT ALL PRIVILEGES ON webdb.* TO 'web'@'%';" || true
+mysql -e "FLUSH PRIVILEGES;" || true
 
 # Правим index.php
 if [[ -f /root/web/index.php ]]; then

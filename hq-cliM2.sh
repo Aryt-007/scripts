@@ -29,7 +29,13 @@ if ! grep -qE '^sudoers:\s+files\s+sss' "$NSSWITCH_CONF"; then
   if grep -qE '^sudoers:' "$NSSWITCH_CONF"; then
     sed -i -E 's/^sudoers:.*/sudoers: files sss/' "$NSSWITCH_CONF"
   else
-    echo "sudoers: files sss" >> "$NSSWITCH_CONF"
+    # Вставляем строку в середину файла — сразу после строки group:
+    if grep -qE '^group:' "$NSSWITCH_CONF"; then
+      sed -i '/^group:/a sudoers: files sss' "$NSSWITCH_CONF"
+    else
+      # Если строки group нет, вставляем после passwd:
+      sed -i '/^passwd:/a sudoers: files sss' "$NSSWITCH_CONF"
+    fi
   fi
 fi
 
@@ -82,19 +88,18 @@ usermod -aG wheel sshuser || true
 
 echo "--- 7. Настройка sudoers ---"
 SUDOERS_FILE="/etc/sudoers"
-SUDO_LINE=$'%WHEEL_USERS\tALL=(ALL:ALL) NOPASSWD:ALL'
-SUDO_LINE2=$'%wheel\tALL=(ALL:ALL) NOPASSWD:ALL'
+# Строка точно как в задании: WHEEL_USERS ALL=(ALL:ALL) NOPASSWD:ALL (без % и с пробелами)
+SUDO_LINE="WHEEL_USERS ALL=(ALL:ALL) NOPASSWD:ALL"
 
-for line in "$SUDO_LINE" "$SUDO_LINE2"; do
-  if ! grep -Fqx "$line" "$SUDOERS_FILE"; then
-    SUDO_TMP="$(mktemp)"
-    cat "$SUDOERS_FILE" > "$SUDO_TMP"
-    printf '%s\n' "$line" >> "$SUDO_TMP"
-    visudo -cf "$SUDO_TMP"
-    cat "$SUDO_TMP" > "$SUDOERS_FILE"
-    rm -f "$SUDO_TMP"
-  fi
-done
+if ! grep -Fqx "$SUDO_LINE" "$SUDOERS_FILE"; then
+  SUDO_TMP="$(mktemp)"
+  # Записываем строку в САМОЕ НАЧАЛО, затем добавляем оригинальное содержимое
+  printf '%s\n\n' "$SUDO_LINE" > "$SUDO_TMP"
+  cat "$SUDOERS_FILE" >> "$SUDO_TMP"
+  visudo -cf "$SUDO_TMP"
+  cat "$SUDO_TMP" > "$SUDOERS_FILE"
+  rm -f "$SUDO_TMP"
+fi
 
 echo "--- 8. Настройка SSH ---"
 SSHD_CONFIG="/etc/openssh/sshd_config"

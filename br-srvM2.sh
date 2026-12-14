@@ -65,8 +65,8 @@ fi
 echo "--- 1.1 Настройка политики блокировки учётных записей ---"
 # Блокировка учётной записи после 5 неудачных попыток входа
 samba-tool domain passwordsettings set --account-lockout-threshold=5
-# Сброс счётчика неудачных попыток через 1 минуты
-samba-tool domain passwordsettings set --reset-account-lockout-after=1
+# Сброс счётчика неудачных попыток через 3 минуты
+samba-tool domain passwordsettings set --reset-account-lockout-after=3
 # Показать текущие настройки для проверки
 samba-tool domain passwordsettings show
 

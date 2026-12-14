@@ -61,6 +61,7 @@ EOF
 
 systemctl daemon-reload
 systemctl enable --now mnt-nfs.mount || true
+systemctl enable --now sssd.service || true
 mount -a || true
 df -h || true
 touch /mnt/nfs/vfptest || true

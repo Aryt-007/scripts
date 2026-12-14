@@ -22,7 +22,7 @@ fi
 samba-tool domain provision \
   --realm=AU-TEAM.IRPO \
   --domain=AU-TEAM \
-  --adminpass='123qweR%' \
+  --adminpass='P@ssw0rd' \
   --dns-backend=SAMBA_INTERNAL \
   --option="dns forwarder=192.168.1.2" \
   --use-rfc2307
@@ -62,9 +62,17 @@ if ! grep -q "br-srv.au-team.irpo" /etc/hosts; then
   printf "127.0.0.1\tbr-srv.au-team.irpo\n" >> /etc/hosts
 fi
 
+echo "--- 1.1 Настройка политики блокировки учётных записей ---"
+# Блокировка учётной записи после 5 неудачных попыток входа
+samba-tool domain passwordsettings set --account-lockout-threshold=5
+# Сброс счётчика неудачных попыток через 1 минуты
+samba-tool domain passwordsettings set --reset-account-lockout-after=1
+# Показать текущие настройки для проверки
+samba-tool domain passwordsettings show
+
 echo "--- 2. Создание пользователей и групп Samba ---"
 for i in {1..5}; do
-  samba-tool user create hquser$i '123qweR%' || true
+  samba-tool user create hquser$i 'P@ssw0rd' || true
 done
 samba-tool group add hq || true
 samba-tool group addmembers hq hquser1,hquser2,hquser3,hquser4,hquser5 || true
@@ -199,7 +207,7 @@ services:
       MARIADB_DATABASE: testdb
       MARIADB_USER: test
       MARIADB_PASSWORD: P@ssw0rd
-      MARIADB_ROOT_PASSWORD: 123qweR%
+      MARIADB_ROOT_PASSWORD: P@ssw0rd
     volumes:
       - /root/testapp/db_data:/var/lib/mysql
 

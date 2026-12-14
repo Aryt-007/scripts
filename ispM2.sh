@@ -97,14 +97,14 @@ echo "--- 3. Установка Basic Authentication ---"
 apt install -y apache2-utils
 
 # Создаем файл паролей с пользователем WEB и паролем P@ssw0rd
-htpasswd -bc /etc/nginx/.htpasswd WEB 'P@ssw0rd'
+htpasswd -bc /etc/nginx/.htpasswd web 'P@ssw0rd'
 
 nginx -t
 systemctl restart nginx
 
 echo "Готово! Настройка ISP (M2) завершена."
 echo "Для проверки с HQ-CLI можно использовать браузер или команду:"
-echo "curl -u WEB:P@ssw0rd http://web.au-team.irpo"
+echo "curl -u web:P@ssw0rd http://web.au-team.irpo"
 
 # Очистка истории команд
 history -c || true

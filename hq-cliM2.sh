@@ -8,88 +8,11 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive
 
-# Параметры домена
-DOMAIN="au-team.irpo"
-REALM="AU-TEAM.IRPO"
-WORKGROUP="au-team"
-HOSTNAME="hq-cli"
-ADMIN_USER="administrator"
-ADMIN_PASS="123qweR%"
-DC_IP="192.168.3.2" # IP-адрес BR-SRV (контроллера домена)
+echo "--- 1. Настройка Sudo ---"
+control sudo public
+apt-get install -y libsss_sudo
 
-echo "--- 0. Подготовка системы (DNS, hosts, krb5.conf) ---"
-# Устанавливаем полное имя хоста (FQDN)
-hostnamectl set-hostname "${HOSTNAME}.${DOMAIN}"
-
-# Настраиваем DNS для разрешения имён в домене
-cat <<EOF > /etc/resolv.conf
-nameserver ${DC_IP}
-nameserver 8.8.8.8
-search ${DOMAIN}
-EOF
-
-# Добавляем запись в /etc/hosts
-if ! grep -q "${DC_IP}.*${DOMAIN}" /etc/hosts; then
-    echo "${DC_IP} ${DOMAIN} br-srv" >> /etc/hosts
-fi
-
-# Создаем правильный конфиг Kerberos
-cat <<EOF > /etc/krb5.conf
-[libdefaults]
-    default_realm = ${REALM}
-    dns_lookup_realm = false
-    dns_lookup_kdc = false
-    ticket_lifetime = 24h
-    renew_lifetime = 7d
-    forwardable = true
-
-[realms]
-    ${REALM} = {
-        kdc = ${DC_IP}
-        admin_server = ${DC_IP}
-        default_domain = ${DOMAIN}
-    }
-
-[domain_realm]
-    .${DOMAIN} = ${REALM}
-    ${DOMAIN} = ${REALM}
-EOF
-
-echo "--- 1. Установка пакетов ---"
-apt-get update -y
-apt-get remove -y alterator-datetime || true
-
-
-# Устанавливаем всё необходимое, включая ldb-tools для ldbmodify
-apt-get install -y task-auth-ad-sssd admc libsss_sudo nfs-clients ldb-tools
-
-echo "--- 2. Ввод в домен ---"
-echo "Ввод в домен ${DOMAIN}..."
-# Теперь синтаксис полностью соответствует документации ALT Linux
-system-auth write ad "${REALM}" "${HOSTNAME}" "${WORKGROUP}" "${ADMIN_USER}" "${ADMIN_PASS}" || true
-
-echo "--- 3. Настройка Sudo правил через AD ---"
-echo "${ADMIN_PASS}" | kinit "${ADMIN_USER}" || true
-
-LDIF_FILE=$(mktemp)
-cat <<EOF > "$LDIF_FILE"
-dn: CN=hq_rules,CN=sudo,DC=au-team,DC=irpo
-changetype: modify
-replace: sudoCommand
-sudoCommand: /bin/grep
-sudoCommand: /bin/cat
--
-replace: sudoOption
-sudoOption: !authenticate
--
-EOF
-
-ldbmodify -H ldap://${DC_IP} -U "${ADMIN_USER}%${ADMIN_PASS}" -f "$LDIF_FILE" || echo "Не удалось применить настройки AD через CLI. Сделайте это вручную в admc!"
-rm -f "$LDIF_FILE"
-
-control sudo public || true
-
-echo "--- 4. Настройка SSSD (sudo) ---"
+echo "--- 2. Настройка SSSD ---"
 SSSD_CONF="/etc/sssd/sssd.conf"
 if [[ -f "$SSSD_CONF" ]]; then
   sed -i -E 's/^\s*services\s*=.*/services = nss, pam, sudo/' "$SSSD_CONF"
@@ -100,7 +23,7 @@ if [[ -f "$SSSD_CONF" ]]; then
   fi
 fi
 
-echo "--- 5. Настройка nsswitch.conf ---"
+echo "--- 3. Настройка nsswitch.conf ---"
 NSSWITCH_CONF="/etc/nsswitch.conf"
 if ! grep -qE '^sudoers:\s+files\s+sss' "$NSSWITCH_CONF"; then
   if grep -qE '^sudoers:' "$NSSWITCH_CONF"; then
@@ -110,10 +33,10 @@ if ! grep -qE '^sudoers:\s+files\s+sss' "$NSSWITCH_CONF"; then
   fi
 fi
 
-# Перезапускаем SSSD, чтобы применить настройки
-systemctl restart sssd || true
+# ВНИМАНИЕ: Команда systemctl restart sssd убрана по твоей просьбе.
 
-echo "--- 6. Монтирование NFS ---"
+echo "--- 4. Монтирование NFS ---"
+apt-get install -y nfs-clients
 mkdir -p /mnt/nfs
 
 cat <<'EOF' > /etc/systemd/system/mnt-nfs.mount
@@ -132,11 +55,12 @@ EOF
 
 systemctl daemon-reload
 systemctl enable --now mnt-nfs.mount || true
-mount -a
+mount -a || true
 df -h || true
 touch /mnt/nfs/vfptest || true
 
-echo "--- 7. Настройка Chrony (NTP) ---"
+echo "--- 5. Настройка Chrony ---"
+systemctl status chronyd --no-pager || true
 CHRONY_CONF="/etc/chrony.conf"
 if [[ -f "$CHRONY_CONF" ]]; then
   sed -i -E 's/^\s*pool\s+pool\.ntp\.org\s+iburst/#pool pool.ntp.org iburst/' "$CHRONY_CONF" || true
@@ -145,10 +69,10 @@ if [[ -f "$CHRONY_CONF" ]]; then
     sed -i "1i server 172.16.1.1 iburst" "$CHRONY_CONF"
   fi
 fi
-systemctl restart chronyd
+systemctl restart chronyd || true
 chronyc sources || true
 
-echo "--- 8. Создание пользователя sshuser ---"
+echo "--- 6. Создание пользователя sshuser ---"
 if ! id "sshuser" &>/dev/null; then
   useradd sshuser -u 2026 -m -s /bin/bash || true
 fi
@@ -156,7 +80,7 @@ echo "sshuser:P@ssw0rd" | chpasswd
 getent group wheel >/dev/null || groupadd wheel
 usermod -aG wheel sshuser || true
 
-echo "--- 9. Настройка sudoers (с табом и %) ---"
+echo "--- 7. Настройка sudoers ---"
 SUDOERS_FILE="/etc/sudoers"
 SUDO_LINE=$'%WHEEL_USERS\tALL=(ALL:ALL) NOPASSWD:ALL'
 SUDO_LINE2=$'%wheel\tALL=(ALL:ALL) NOPASSWD:ALL'
@@ -172,7 +96,7 @@ for line in "$SUDO_LINE" "$SUDO_LINE2"; do
   fi
 done
 
-echo "--- 10. Настройка SSH Server ---"
+echo "--- 8. Настройка SSH ---"
 SSHD_CONFIG="/etc/openssh/sshd_config"
 if [[ ! -f "$SSHD_CONFIG" && -f /etc/ssh/sshd_config ]]; then
   mkdir -p /etc/openssh
@@ -180,12 +104,10 @@ if [[ ! -f "$SSHD_CONFIG" && -f /etc/ssh/sshd_config ]]; then
 fi
 
 apply_sshd_top_block() {
-  local tmp_clean tmp_new
-  tmp_clean="$(mktemp)"
+  local tmp_new
   tmp_new="$(mktemp)"
 
-  grep -vE '^\s*#?\s*(Port|MaxAuthTries|AllowUsers|PermitRootLogin)\b' "$SSHD_CONFIG" > "$tmp_clean" || true
-
+  # Формируем новый блок настроек
   cat <<'EOF' > "$tmp_new"
 Port 2027
 MaxAuthTries 2
@@ -194,9 +116,14 @@ AllowUsers sshuser
 
 EOF
 
-  cat "$tmp_clean" >> "$tmp_new"
+  # Дописываем оригинальный файл в конец (без удаления строк)
+  if [[ -f "$SSHD_CONFIG" ]]; then
+    cat "$SSHD_CONFIG" >> "$tmp_new"
+  fi
+
+  # Возвращаем результат на место
   cat "$tmp_new" > "$SSHD_CONFIG"
-  rm -f "$tmp_clean" "$tmp_new"
+  rm -f "$tmp_new"
 }
 
 apply_sshd_top_block
@@ -204,10 +131,11 @@ apply_sshd_top_block
 sshd -t
 systemctl restart sshd || systemctl restart ssh || true
 
-echo "--- 11. Установка браузера Yandex ---"
+echo "--- 9. Установка браузера Yandex ---"
 apt-get install -y yandex-browser-stable || true
 
-echo "Готово! Настройка HQ-CLI (M2) завершена. Рекомендуется перезагрузить машину."
+echo "Готово! Настройка HQ-CLI (M2) завершена."
+echo "Не забудьте вручную перезапустить SSSD: systemctl restart sssd"
 
 # Очистка истории команд
 history -c || true

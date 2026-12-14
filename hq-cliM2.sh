@@ -58,8 +58,7 @@ EOF
 echo "--- 1. Установка пакетов ---"
 apt-get update -y
 apt-get remove -y alterator-datetime || true
-apt-get dist-upgrade -y || true
-apt-get install -f -y || true
+
 
 # Устанавливаем всё необходимое, включая ldb-tools для ldbmodify
 apt-get install -y task-auth-ad-sssd admc libsss_sudo nfs-clients ldb-tools

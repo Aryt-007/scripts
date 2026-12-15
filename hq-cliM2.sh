@@ -15,11 +15,21 @@ apt-get install -y libsss_sudo
 echo "--- 2. Настройка SSSD ---"
 SSSD_CONF="/etc/sssd/sssd.conf"
 if [[ -f "$SSSD_CONF" ]]; then
+  # Включаем sudo в список сервисов
   sed -i -E 's/^\s*services\s*=.*/services = nss, pam, sudo/' "$SSSD_CONF"
-  if ! grep -q '^\[pam\]' "$SSSD_CONF"; then
-    printf '\n[pam]\nsudo_provider = ad\n' >> "$SSSD_CONF"
-  elif ! grep -q 'sudo_provider = ad' "$SSSD_CONF"; then
-    sed -i '/^\[pam\]/a sudo_provider = ad' "$SSSD_CONF"
+
+  # Удаляем ошибочно добавленный sudo_provider = ad из секции [pam] (если есть)
+  sed -i '/^\[pam\]/,/^\[/ { /^sudo_provider\s*=\s*ad/d }' "$SSSD_CONF"
+
+  # Добавляем sudo_provider = ad в секцию [domain/AU-TEAM.IRPO]
+  if grep -q '^\[domain/AU-TEAM.IRPO\]' "$SSSD_CONF"; then
+    # Проверяем, есть ли уже sudo_provider именно в этой секции
+    if ! awk '/^\[domain\/AU-TEAM\.IRPO\]/{f=1;next} /^\[/{f=0} f && /^sudo_provider/' "$SSSD_CONF" | grep -q .; then
+      sed -i '/^\[domain\/AU-TEAM\.IRPO\]/a sudo_provider = ad' "$SSSD_CONF"
+    fi
+  else
+    # Если секции домена нет — создаём её в конце файла
+    printf '\n[domain/AU-TEAM.IRPO]\nsudo_provider = ad\n' >> "$SSSD_CONF"
   fi
 fi
 
@@ -136,6 +146,7 @@ apply_sshd_top_block
 
 sshd -t
 systemctl restart sshd || systemctl restart ssh || true
+systemctl restart sssd || true
 
 echo "--- 9. Установка браузера Yandex ---"
 apt-get install -y yandex-browser-stable || true

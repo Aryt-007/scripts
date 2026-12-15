@@ -65,7 +65,7 @@ chmod 777 /raid/nfs
 
 EXPORTS_FILE="/etc/exports"
 if ! grep -q "/raid/nfs" "$EXPORTS_FILE" 2>/dev/null; then
-  echo -e "/raid/nfs\t192.168.2.0/28(rw,no_subtree_check)" >> "$EXPORTS_FILE"
+  echo -e "/raid/nfs\t192.168.2.0/28(rw,sync,no_subtree_check,no_root_squash)" >> "$EXPORTS_FILE"
 fi
 
 exportfs -a
